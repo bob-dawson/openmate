@@ -266,9 +266,10 @@ class OpencodeApiClient(
             client.newCall(request).execute().use { response -> response.isSuccessful }
         }
 
-    suspend fun abortSession(sessionID: String, directory: String? = null) {
+    suspend fun abortSession(sessionID: String, directory: String? = null, resume: Boolean = false) {
         val params = mutableMapOf<String, String>()
         directory?.let { params["location[directory]"] = it }
+        if (resume) params["resume"] = "true"
         postV2Unit("/api/session/$sessionID/interrupt", emptyMap<String, String>(), params)
     }
 

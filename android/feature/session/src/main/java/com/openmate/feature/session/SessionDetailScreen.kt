@@ -171,6 +171,7 @@ fun SessionDetailScreen(
     val isStreaming by viewModel.isStreaming.collectAsState()
     val pendingPrompts by viewModel.pendingPrompts.collectAsState()
     val deliveryPickerVisible by viewModel.deliveryPickerVisible.collectAsState()
+    val abortPickerVisible by viewModel.abortPickerVisible.collectAsState()
     val editingPendingPrompt by viewModel.editingPendingPrompt.collectAsState()
     val runningAnchors by viewModel.runningAnchors.collectAsState()
     val sessionTotalDuration by viewModel.sessionTotalDuration.collectAsState()
@@ -1052,7 +1053,7 @@ fun SessionDetailScreen(
                     autoFollowTracker.onLocalMessageSent()
                     viewModel.sendMessage(sessionID)
                 },
-                onAbort = { viewModel.abort(sessionID) },
+                onAbort = { viewModel.requestAbort(sessionID) },
                 isBusy = currentBusyStart != null || sessionRetryStatus != null,
                 isUploading = isUploading,
                 isSending = isSending,
@@ -1086,6 +1087,31 @@ fun SessionDetailScreen(
             dismissButton = {
                 TextButton(onClick = { viewModel.confirmSendMessage(sessionID, PromptDelivery.QUEUE) }) {
                     Text(stringResource(R.string.pending_send_queue))
+                }
+            },
+        )
+    }
+
+    if (abortPickerVisible) {
+        AppAlertDialog(
+            onDismissRequest = { viewModel.cancelAbortPicker() },
+            title = { Text(stringResource(R.string.abort_picker_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.abort_picker_message,
+                        pendingPrompts.count { it.delivery == PromptDelivery.STEER },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.confirmAbort(sessionID, resume = true) }) {
+                    Text(stringResource(R.string.abort_picker_resume))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.confirmAbort(sessionID, resume = false) }) {
+                    Text(stringResource(R.string.abort_picker_all))
                 }
             },
         )

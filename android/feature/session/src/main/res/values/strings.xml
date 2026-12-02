@@ -307,6 +307,10 @@
     <string name="pending_send_message">Deliver this message now (steer), or wait for the current work to finish (queue)?</string>
     <string name="pending_send_steer">Steer</string>
     <string name="pending_send_queue">Queue</string>
+    <string name="abort_picker_title">Stop current work?</string>
+    <string name="abort_picker_message">%1$d steering message(s) are waiting. Stop the current work and process them now?</string>
+    <string name="abort_picker_resume">Process them now</string>
+    <string name="abort_picker_all">Stop all</string>
     <string name="revert_cancelled_pending">Reverted; %1$d queued message(s) cancelled</string>
     <string name="pending_more">+%1$d more queued</string>
     <string name="tool_file_image_placeholder">[image]</string>

@@ -527,7 +527,7 @@ class ConnectionManagerTest {
 
         override suspend fun updateSession(id: String, title: String?, directory: String?) = Unit
 
-        override suspend fun abortSession(id: String, directory: String?) = Unit
+        override suspend fun abortSession(id: String, directory: String?, resume: Boolean) = Unit
 
         override suspend fun backgroundSession(id: String, directory: String?) = Unit
 

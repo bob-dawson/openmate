@@ -116,6 +116,9 @@ class SessionDetailViewModel @Inject constructor(
     private val _deliveryPickerVisible = MutableStateFlow(false)
     val deliveryPickerVisible: StateFlow<Boolean> = _deliveryPickerVisible.asStateFlow()
 
+    private val _abortPickerVisible = MutableStateFlow(false)
+    val abortPickerVisible: StateFlow<Boolean> = _abortPickerVisible.asStateFlow()
+
     private val _editingPendingPrompt = MutableStateFlow<PendingPrompt?>(null)
     val editingPendingPrompt: StateFlow<PendingPrompt?> = _editingPendingPrompt.asStateFlow()
 
@@ -1163,16 +1166,35 @@ class SessionDetailViewModel @Inject constructor(
         }
     }
 
-    fun abort(sessionID: String) {
-        abortSuppressed = true
-        _currentBusyStart.value = null
-        _runningAnchors.value = emptyMap()
-        wasBusy = false
-        _sessionStatus.value = SessionStatus.IDLE.name
-        persistSessionStatus(SessionStatus.IDLE.name)
+    fun requestAbort(sessionID: String) {
+        if (_pendingPrompts.value.any { it.delivery == PromptDelivery.STEER }) {
+            _abortPickerVisible.value = true
+        } else {
+            abort(sessionID)
+        }
+    }
+
+    fun cancelAbortPicker() {
+        _abortPickerVisible.value = false
+    }
+
+    fun confirmAbort(sessionID: String, resume: Boolean) {
+        _abortPickerVisible.value = false
+        abort(sessionID, resume)
+    }
+
+    fun abort(sessionID: String, resume: Boolean = false) {
+        abortSuppressed = !resume
+        if (!resume) {
+            _currentBusyStart.value = null
+            _runningAnchors.value = emptyMap()
+            wasBusy = false
+            _sessionStatus.value = SessionStatus.IDLE.name
+            persistSessionStatus(SessionStatus.IDLE.name)
+        }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                sessionRepository.abortSession(sessionID, currentDirectory.ifBlank { null })
+                sessionRepository.abortSession(sessionID, currentDirectory.ifBlank { null }, resume)
                 refresh()
             } catch (_: Exception) {}
         }

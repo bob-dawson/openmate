@@ -307,6 +307,10 @@
     <string name="pending_send_message">立即插入（插话），还是等当前工作结束后再发送（排队）？</string>
     <string name="pending_send_steer">插话</string>
     <string name="pending_send_queue">排队</string>
+    <string name="abort_picker_title">停止当前处理？</string>
+    <string name="abort_picker_message">还有 %1$d 条插话消息等待处理。中断当前处理后，立即处理它们吗？</string>
+    <string name="abort_picker_resume">立即处理插话</string>
+    <string name="abort_picker_all">全部停止</string>
     <string name="revert_cancelled_pending">已回退，取消了 %1$d 条排队消息</string>
     <string name="pending_more">还有 %1$d 条排队</string>
     <string name="tool_file_image_placeholder">[图片]</string>

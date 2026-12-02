@@ -13,7 +13,7 @@ interface SessionRepository {
     suspend fun createSession(title: String?, directory: String? = null): Session
     suspend fun deleteSession(id: String)
     suspend fun updateSession(id: String, title: String?, directory: String? = null)
-    suspend fun abortSession(id: String, directory: String? = null)
+    suspend fun abortSession(id: String, directory: String? = null, resume: Boolean = false)
     suspend fun backgroundSession(id: String, directory: String? = null)
     suspend fun refreshSessionStatuses(directory: String? = null)
     suspend fun syncSessionStatusFromRemote(sessionID: String)

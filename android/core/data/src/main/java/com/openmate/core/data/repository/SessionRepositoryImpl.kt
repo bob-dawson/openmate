@@ -149,8 +149,8 @@ class SessionRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun abortSession(id: String, directory: String?) {
-        api.abortSession(id, directory)
+    override suspend fun abortSession(id: String, directory: String?, resume: Boolean) {
+        api.abortSession(id, directory, resume)
     }
 
     override suspend fun backgroundSession(id: String, directory: String?) {

@@ -1070,6 +1070,113 @@ class SessionDetailViewModelTest {
         assertThat(apiClient.promptCalls.single().delivery).isEqualTo("queue")
     }
 
+    @Test
+    fun requestAbort_withPendingPrompts_asksThenKeepsOrStopsPending() = runTest(dispatcher) {
+        val apiClient = FakeOpencodeApiClient().apply {
+            inboxJson =
+                """[{"id":"msg_p1","type":"user","delivery":"steer","time":{"created":5},"payload":{"text":"queued"}}]"""
+        }
+        val sessionRepository = FakeSessionRepository()
+        val viewModel = createViewModel(
+            sessionMessageRepository = FakeSessionMessageRepository(
+                recentWindow = listOf(message("m1", timeCreated = 1)),
+                lastSeq = null,
+            ),
+            sessionRepository = sessionRepository,
+            apiClient = apiClient.client,
+        )
+
+        viewModel.loadSession(SESSION_ID)
+        waitUntil { viewModel.pendingPrompts.value.isNotEmpty() }
+
+        viewModel.requestAbort(SESSION_ID)
+
+        assertThat(viewModel.abortPickerVisible.value).isTrue()
+        assertThat(sessionRepository.abortCalls).isEqualTo(0)
+
+        viewModel.confirmAbort(SESSION_ID, resume = true)
+        waitUntil { sessionRepository.abortCalls == 1 }
+
+        assertThat(viewModel.abortPickerVisible.value).isFalse()
+        assertThat(sessionRepository.abortResumeFlags.single()).isTrue()
+    }
+
+    @Test
+    fun requestAbort_withoutPendingPrompts_stopsEverythingDirectly() = runTest(dispatcher) {
+        val sessionRepository = FakeSessionRepository()
+        val viewModel = createViewModel(
+            sessionMessageRepository = FakeSessionMessageRepository(
+                recentWindow = listOf(
+                    message("u1", timeCreated = 1, data = """{"text":"hi"}""", type = "user"),
+                ),
+                lastSeq = null,
+            ),
+            sessionRepository = sessionRepository,
+        )
+
+        viewModel.loadSession(SESSION_ID)
+        waitUntil { viewModel.messages.value.isNotEmpty() }
+        waitUntil { viewModel.pendingPrompts.value.isEmpty() }
+
+        viewModel.requestAbort(SESSION_ID)
+        waitUntil { sessionRepository.abortCalls == 1 }
+
+        assertThat(viewModel.abortPickerVisible.value).isFalse()
+        assertThat(sessionRepository.abortResumeFlags.single()).isFalse()
+    }
+
+    @Test
+    fun requestAbort_withOnlyQueuedPrompts_stopsWithoutPicker() = runTest(dispatcher) {
+        val apiClient = FakeOpencodeApiClient().apply {
+            inboxJson =
+                """[{"id":"msg_p1","type":"user","delivery":"queue","time":{"created":5},"payload":{"text":"queued"}}]"""
+        }
+        val sessionRepository = FakeSessionRepository()
+        val viewModel = createViewModel(
+            sessionMessageRepository = FakeSessionMessageRepository(
+                recentWindow = listOf(message("m1", timeCreated = 1)),
+                lastSeq = null,
+            ),
+            sessionRepository = sessionRepository,
+            apiClient = apiClient.client,
+        )
+
+        viewModel.loadSession(SESSION_ID)
+        waitUntil { viewModel.pendingPrompts.value.isNotEmpty() }
+
+        viewModel.requestAbort(SESSION_ID)
+        waitUntil { sessionRepository.abortCalls == 1 }
+
+        assertThat(viewModel.abortPickerVisible.value).isFalse()
+        assertThat(sessionRepository.abortResumeFlags.single()).isFalse()
+    }
+
+    @Test
+    fun menuAbort_withPendingPrompts_stopsWithoutResume() = runTest(dispatcher) {
+        val apiClient = FakeOpencodeApiClient().apply {
+            inboxJson =
+                """[{"id":"msg_p1","type":"user","delivery":"steer","time":{"created":5},"payload":{"text":"queued"}}]"""
+        }
+        val sessionRepository = FakeSessionRepository()
+        val viewModel = createViewModel(
+            sessionMessageRepository = FakeSessionMessageRepository(
+                recentWindow = listOf(message("m1", timeCreated = 1)),
+                lastSeq = null,
+            ),
+            sessionRepository = sessionRepository,
+            apiClient = apiClient.client,
+        )
+
+        viewModel.loadSession(SESSION_ID)
+        waitUntil { viewModel.pendingPrompts.value.isNotEmpty() }
+
+        viewModel.abort(SESSION_ID)
+        waitUntil { sessionRepository.abortCalls == 1 }
+
+        assertThat(viewModel.abortPickerVisible.value).isFalse()
+        assertThat(sessionRepository.abortResumeFlags.single()).isFalse()
+    }
+
     private fun createViewModel(
         sessionMessageRepository: FakeSessionMessageRepository,
         sessionRepository: SessionRepository = FakeSessionRepository(),
@@ -1435,8 +1542,11 @@ class SessionDetailViewModelTest {
 
         override suspend fun updateSession(id: String, title: String?, directory: String?) = Unit
 
-        override suspend fun abortSession(id: String, directory: String?) {
+        val abortResumeFlags = mutableListOf<Boolean>()
+
+        override suspend fun abortSession(id: String, directory: String?, resume: Boolean) {
             abortCalls += 1
+            abortResumeFlags += resume
         }
 
         override suspend fun backgroundSession(id: String, directory: String?) {
