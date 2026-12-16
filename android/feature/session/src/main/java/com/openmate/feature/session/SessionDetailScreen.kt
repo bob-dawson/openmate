@@ -79,6 +79,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -94,6 +95,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -117,7 +119,10 @@ import com.openmate.feature.session.component.ChatInputBar
 import com.openmate.feature.session.component.PendingPromptsBar
 import com.openmate.feature.session.component.FileViewer
 import com.openmate.feature.session.component.ImageViewerDialog
+import com.openmate.core.ui.component.MarkdownFocusTracker
+import com.openmate.feature.session.component.BtwAnswerDialog
 import com.openmate.feature.session.component.PendingImageStrip
+import com.openmate.feature.session.component.SendWhileBusySheet
 import com.openmate.core.domain.model.SessionMessage
 import com.openmate.feature.session.component.SessionMessageRenderer
 import com.openmate.feature.session.component.SessionMessageSearchPanel
@@ -133,6 +138,7 @@ import com.openmate.core.domain.model.PermissionReply
 import com.openmate.core.common.formatDurationMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.filter
 import kotlin.math.roundToInt
 
 internal const val PAGE_PREFETCH_SCREENS = 3
@@ -166,11 +172,13 @@ fun SessionDetailScreen(
     onNavigateToGitChanges: (directory: String) -> Unit = {},
     viewModel: SessionDetailViewModel = hiltViewModel(),
 ) {
+    val focusManager = LocalFocusManager.current
     val messages by viewModel.messages.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val isStreaming by viewModel.isStreaming.collectAsState()
     val pendingPrompts by viewModel.pendingPrompts.collectAsState()
     val deliveryPickerVisible by viewModel.deliveryPickerVisible.collectAsState()
+    val btwState by viewModel.btwState.collectAsState()
     val abortPickerVisible by viewModel.abortPickerVisible.collectAsState()
     val editingPendingPrompt by viewModel.editingPendingPrompt.collectAsState()
     val runningAnchors by viewModel.runningAnchors.collectAsState()
@@ -218,6 +226,14 @@ fun SessionDetailScreen(
         initialFirstVisibleItemIndex = savedIndex.intValue,
         initialFirstVisibleItemScrollOffset = savedOffset.intValue,
     )
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .filter { it }
+            .collect { MarkdownFocusTracker.clearFocused() }
+    }
+    DisposableEffect(Unit) {
+        onDispose { MarkdownFocusTracker.clearFocused() }
+    }
     val listRestored = rememberSaveable(sessionID) { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -342,6 +358,7 @@ fun SessionDetailScreen(
     }
 
     suspend fun scrollToBottom() {
+        MarkdownFocusTracker.clearFocused()
         runAutoScroll(
             messageCount = messages.size,
             canScrollForward = { listState.canScrollForward },
@@ -571,6 +588,18 @@ fun SessionDetailScreen(
             } else messages
         }
 
+        var lastMessageCount by remember { mutableStateOf(displayMessages.size) }
+        var lastFirstMessageId by remember { mutableStateOf(displayMessages.firstOrNull()?.id) }
+        LaunchedEffect(displayMessages.size, displayMessages.firstOrNull()?.id) {
+            if (displayMessages.size < lastMessageCount ||
+                displayMessages.firstOrNull()?.id != lastFirstMessageId
+            ) {
+                MarkdownFocusTracker.clearFocused()
+            }
+            lastMessageCount = displayMessages.size
+            lastFirstMessageId = displayMessages.firstOrNull()?.id
+        }
+
         val previousUserMessageIndex by remember(displayMessages) {
             derivedStateOf {
                 val idx = listState.firstVisibleItemIndex
@@ -605,6 +634,8 @@ fun SessionDetailScreen(
                 target = displayMessages.indexOfFirst { it.id == targetId }
             }
             if (target >= 0) {
+                focusManager.clearFocus(force = true)
+                MarkdownFocusTracker.clearFocused()
                 autoFollowTracker.onNavigateToMessage()
                 listState.animateScrollToItem(target)
                 autoFollowTracker.onNavigateComplete()
@@ -765,7 +796,10 @@ fun SessionDetailScreen(
                                 }
                                 context.startActivity(intent)
                             },
-                            onRevertToMessage = { messageID -> viewModel.revertToMessage(sessionID, messageID) },
+                            onRevertToMessage = { messageID ->
+                                MarkdownFocusTracker.clearFocused()
+                                viewModel.revertToMessage(sessionID, messageID)
+                            },
                             onImageClick = { messageId, index ->
                                 viewModel.openMessageImage(sessionID, messageId, index)
                             },
@@ -928,6 +962,8 @@ fun SessionDetailScreen(
                 ) {
                     IconButton(
                         onClick = {
+                            focusManager.clearFocus(force = true)
+                            MarkdownFocusTracker.clearFocused()
                             if (previousUserMessageIndex >= 0) {
                                 val target = previousUserMessageIndex
                                 coroutineScope.launch { listState.animateScrollToItem(target) }
@@ -946,6 +982,8 @@ fun SessionDetailScreen(
                     }
                     IconButton(
                         onClick = {
+                            focusManager.clearFocus(force = true)
+                            MarkdownFocusTracker.clearFocused()
                             if (nextUserMessageIndex >= 0) {
                                 coroutineScope.launch { listState.animateScrollToItem(nextUserMessageIndex) }
                             }
@@ -1075,20 +1113,19 @@ fun SessionDetailScreen(
     }
 
     if (deliveryPickerVisible) {
-        AppAlertDialog(
-            onDismissRequest = { viewModel.cancelDeliveryPicker() },
-            title = { Text(stringResource(R.string.pending_send_title)) },
-            text = { Text(stringResource(R.string.pending_send_message)) },
-            confirmButton = {
-                TextButton(onClick = { viewModel.confirmSendMessage(sessionID, PromptDelivery.STEER) }) {
-                    Text(stringResource(R.string.pending_send_steer))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.confirmSendMessage(sessionID, PromptDelivery.QUEUE) }) {
-                    Text(stringResource(R.string.pending_send_queue))
-                }
-            },
+        SendWhileBusySheet(
+            canAskAside = inputText.isNotBlank() && pendingImages.isEmpty() && attachedFiles.isEmpty(),
+            onSteer = { viewModel.confirmSendMessage(sessionID, PromptDelivery.STEER) },
+            onQueue = { viewModel.confirmSendMessage(sessionID, PromptDelivery.QUEUE) },
+            onAside = { viewModel.confirmBtw(sessionID) },
+            onDismiss = { viewModel.cancelDeliveryPicker() },
+        )
+    }
+
+    btwState?.let { state ->
+        BtwAnswerDialog(
+            state = state,
+            onDismiss = { viewModel.dismissBtw() },
         )
     }
 
@@ -1262,6 +1299,7 @@ fun SessionDetailScreen(
             text = { Text(stringResource(R.string.revert_dialog_message)) },
             confirmButton = {
                 TextButton(onClick = {
+                    MarkdownFocusTracker.clearFocused()
                     viewModel.revertToLastMessage(sessionID)
                     showRevertDialog = false
                 }) {
@@ -1284,6 +1322,7 @@ fun SessionDetailScreen(
             SessionMessageSearchPanel(
                 messages = messages,
                 onNavigateToMessage = { index ->
+                    MarkdownFocusTracker.clearFocused()
                     showSearch = false
                     autoFollowTracker.onNavigateToMessage()
                     coroutineScope.launch {
@@ -1293,6 +1332,7 @@ fun SessionDetailScreen(
                 },
                 onClose = { showSearch = false },
                 onRevertToMessage = { messageID ->
+                    MarkdownFocusTracker.clearFocused()
                     viewModel.revertToMessage(sessionID, messageID)
                     showSearch = false
                 },

@@ -157,18 +157,14 @@ class OpencodeApiClient(
 
     data class SentUserMessage(val id: String, val created: Long, val text: String)
 
-    suspend fun sendPrompt(
+    suspend fun applySessionSelection(
         sessionID: String,
-        content: String,
         providerID: String? = null,
         modelID: String? = null,
-        agent: String? = null,
-        files: List<FileAttachment> = emptyList(),
-        images: List<PromptImage> = emptyList(),
-        directory: String? = null,
         variant: String? = null,
-        delivery: String? = null,
-    ): SentUserMessage? {
+        agent: String? = null,
+        directory: String? = null,
+    ) {
         if (providerID != null && modelID != null) {
             val modelFields = mutableMapOf(
                 "id" to JsonPrimitive(modelID),
@@ -185,6 +181,32 @@ class OpencodeApiClient(
             directory?.let { agentParams["location[directory]"] = it }
             try { postV2Unit("/api/session/$sessionID/agent", JsonObject(mapOf("agent" to JsonPrimitive(agent))), agentParams) } catch (_: Exception) {}
         }
+    }
+
+    suspend fun generateSession(sessionID: String, prompt: String, directory: String? = null): String? {
+        val params = mutableMapOf<String, String>()
+        directory?.let { params["location[directory]"] = it }
+        val data = postV2RawData(
+            "/api/session/$sessionID/generate",
+            JsonObject(mapOf("prompt" to JsonPrimitive(prompt))),
+            params,
+        )
+        return data["text"]?.jsonPrimitive?.contentOrNull
+    }
+
+    suspend fun sendPrompt(
+        sessionID: String,
+        content: String,
+        providerID: String? = null,
+        modelID: String? = null,
+        agent: String? = null,
+        files: List<FileAttachment> = emptyList(),
+        images: List<PromptImage> = emptyList(),
+        directory: String? = null,
+        variant: String? = null,
+        delivery: String? = null,
+    ): SentUserMessage? {
+        applySessionSelection(sessionID, providerID, modelID, variant, agent, directory)
         val extraFields = mutableMapOf<String, Any>()
         if (files.isNotEmpty() || images.isNotEmpty()) {
             val items = mutableListOf<Map<String, Any>>()

@@ -15,7 +15,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import dev.jeziellago.compose.markdowntext.MarkdownText
 
 private val CodeBlockBackground = Color(0xFF2a2a3a)
 private val CodeBlockText = Color(0xFFe0e0f0)
@@ -42,7 +41,7 @@ fun MessageBubble(
                     )
                 },
         ) {
-            MarkdownText(
+            AppMarkdownText(
                 markdown = text,
                 modifier = Modifier
                     .weight(1f)
@@ -59,7 +58,7 @@ fun MessageBubble(
             )
         }
     } else {
-        MarkdownText(
+        AppMarkdownText(
             markdown = text,
             modifier = modifier
                 .fillMaxWidth()

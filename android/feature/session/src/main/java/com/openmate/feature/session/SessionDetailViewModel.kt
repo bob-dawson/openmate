@@ -44,6 +44,7 @@ import com.openmate.core.network.dto.SkillInfoDto
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -115,6 +116,10 @@ class SessionDetailViewModel @Inject constructor(
 
     private val _deliveryPickerVisible = MutableStateFlow(false)
     val deliveryPickerVisible: StateFlow<Boolean> = _deliveryPickerVisible.asStateFlow()
+
+    private val _btwState = MutableStateFlow<BtwState?>(null)
+    val btwState: StateFlow<BtwState?> = _btwState.asStateFlow()
+    private var btwJob: Job? = null
 
     private val _abortPickerVisible = MutableStateFlow(false)
     val abortPickerVisible: StateFlow<Boolean> = _abortPickerVisible.asStateFlow()
@@ -316,6 +321,10 @@ class SessionDetailViewModel @Inject constructor(
         private const val KEY_DRAFTS = "draft_messages"
         private const val POLL_INTERVAL_MS = 15_000L
         private const val LOCAL_PENDING_TTL_MS = 60_000L
+        private const val BTW_INSTRUCTION =
+            "The user is asking a quick side question about the conversation so far. " +
+                "Answer directly and concisely in markdown from what you already know. " +
+                "Do not call any tools and do not take any actions."
         private const val MESSAGE_WINDOW_PAGE_SIZE = 30
     }
 
@@ -623,6 +632,9 @@ class SessionDetailViewModel @Inject constructor(
         _pendingPrompts.value = emptyList()
         _editingPendingPrompt.value = null
         _deliveryPickerVisible.value = false
+        btwJob?.cancel()
+        btwJob = null
+        _btwState.value = null
         localPendingPrompts.clear()
         localPendingSince.clear()
         wasBusy = false
@@ -924,6 +936,68 @@ class SessionDetailViewModel @Inject constructor(
     fun confirmSendMessage(sessionID: String, delivery: PromptDelivery) {
         _deliveryPickerVisible.value = false
         sendMessageWithDelivery(sessionID, delivery)
+    }
+
+    fun confirmBtw(sessionID: String) {
+        _deliveryPickerVisible.value = false
+        val question = _inputText.value.trim()
+        if (question.isBlank()) return
+        val model = _selectedModel.value
+        val agent = _selectedAgent.value
+        val variant = _selectedVariant.value
+        val sendModelPID = if (isModelOverridden) model?.providerID else null
+        val sendModelMID = if (isModelOverridden) model?.modelID else null
+        val sendAgent = if (isAgentOverridden) agent else null
+        btwJob?.cancel()
+        _inputText.value = ""
+        clearDraft(sessionID)
+        _btwState.value = BtwState(question = question, loading = true)
+        btwJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val directory = currentDirectory.ifBlank { null }
+                apiClient.applySessionSelection(
+                    sessionID = sessionID,
+                    providerID = sendModelPID,
+                    modelID = sendModelMID,
+                    variant = variant,
+                    agent = sendAgent,
+                    directory = directory,
+                )
+                val answer = apiClient.generateSession(
+                    sessionID,
+                    BTW_INSTRUCTION + "\n\n" + question,
+                    directory,
+                ).orEmpty().trim()
+                if (answer.isBlank()) {
+                    _btwState.value = BtwState(
+                        question = question,
+                        loading = false,
+                        error = BtwError.EMPTY,
+                    )
+                    return@launch
+                }
+                _btwState.value = BtwState(question = question, answer = answer, loading = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "btw failed", e)
+                _btwState.value = BtwState(
+                    question = question,
+                    loading = false,
+                    error = if (e.message?.contains("HTTP 404") == true) {
+                        BtwError.UNSUPPORTED
+                    } else {
+                        BtwError.FAILED
+                    },
+                )
+            }
+        }
+    }
+
+    fun dismissBtw() {
+        btwJob?.cancel()
+        btwJob = null
+        _btwState.value = null
     }
 
     fun cancelPendingPrompt(sessionID: String, id: String) {

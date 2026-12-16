@@ -37,7 +37,7 @@ import com.openmate.feature.session.R
 import com.openmate.feature.session.SessionMessageCompletion
 import com.openmate.core.common.formatDurationMillis
 import com.openmate.core.common.toTimeString
-import dev.jeziellago.compose.markdowntext.MarkdownText
+import com.openmate.core.ui.component.AppMarkdownText
 import kotlinx.coroutines.delay
 import com.openmate.core.domain.model.ToolCallState
 import kotlinx.serialization.json.*
@@ -345,7 +345,7 @@ private fun CompactionMessageItem(
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 4.dp),
             ) {
-                MarkdownText(
+                AppMarkdownText(
                     markdown = summary,
                     modifier = Modifier
                         .fillMaxWidth()

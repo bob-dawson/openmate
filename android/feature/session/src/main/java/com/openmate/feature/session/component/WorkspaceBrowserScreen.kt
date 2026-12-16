@@ -61,6 +61,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -90,9 +91,11 @@ import com.openmate.feature.session.R
 import com.openmate.feature.session.AttachmentBridge
 import com.openmate.feature.session.DownloadState
 import com.openmate.feature.session.WorkspaceBrowserViewModel
-import dev.jeziellago.compose.markdowntext.MarkdownText
+import com.openmate.core.ui.component.AppMarkdownText
+import com.openmate.core.ui.component.MarkdownFocusTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -979,6 +982,14 @@ internal fun FileViewer(
     var searchQuery by remember { mutableStateOf("") }
     var currentMatchIndex by remember { mutableStateOf(-1) }
     val listState = rememberLazyListState()
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .filter { it }
+            .collect { MarkdownFocusTracker.clearFocused() }
+    }
+    DisposableEffect(Unit) {
+        onDispose { MarkdownFocusTracker.clearFocused() }
+    }
 
     val lines = remember(content) { content.lines() }
     val matchIndices = remember(content, searchQuery) {
@@ -1165,7 +1176,7 @@ internal fun FileViewer(
                 isMarkdown && content.length <= 500_000 -> {
                     LazyColumn(state = listState) {
                         item {
-                            MarkdownText(
+                            AppMarkdownText(
                                 markdown = content.ifEmpty { stringResource(R.string.empty_file) },
                                 style = rememberScaledTextStyle(
                                     MaterialTheme.typography.bodySmall.copy(

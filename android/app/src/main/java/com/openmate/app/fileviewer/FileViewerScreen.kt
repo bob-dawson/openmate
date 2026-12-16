@@ -29,7 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,8 +51,10 @@ import com.openmate.app.R
 import com.openmate.core.network.OpencodeApiClient
 import com.openmate.core.ui.theme.TopBarBackground
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dev.jeziellago.compose.markdowntext.MarkdownText
+import com.openmate.core.ui.component.AppMarkdownText
+import com.openmate.core.ui.component.MarkdownFocusTracker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -126,6 +130,14 @@ fun FileViewerContent(
     var searchQuery by remember { mutableStateOf("") }
     var currentMatchIndex by remember { mutableIntStateOf(-1) }
     val listState = rememberLazyListState()
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .filter { it }
+            .collect { MarkdownFocusTracker.clearFocused() }
+    }
+    DisposableEffect(Unit) {
+        onDispose { MarkdownFocusTracker.clearFocused() }
+    }
 
     val lines = remember(content) { content.lines() }
     val matchIndices = remember(content, searchQuery) {
@@ -312,7 +324,7 @@ fun FileViewerContent(
                 isMarkdown && content.length <= 500_000 -> {
                     LazyColumn(state = listState) {
                         item {
-                            MarkdownText(
+                            AppMarkdownText(
                                 markdown = content.ifEmpty { stringResource(R.string.empty_file) },
                                 style = rememberScaledTextStyle(
                                     MaterialTheme.typography.bodySmall.copy(

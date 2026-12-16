@@ -1071,6 +1071,68 @@ class SessionDetailViewModelTest {
     }
 
     @Test
+    fun sendWhileBusy_aside_answersFromContextAndClearsInputOnSuccess() = runTest(dispatcher) {
+        val apiClient = FakeOpencodeApiClient().apply { generateText = "short answer" }
+        val viewModel = createViewModel(
+            sessionMessageRepository = FakeSessionMessageRepository(
+                recentWindow = listOf(
+                    message("u1", timeCreated = 1_000, data = """{"text":"hi"}""", type = "user"),
+                ),
+                lastSeq = null,
+            ),
+            apiClient = apiClient.client,
+        )
+
+        viewModel.loadSession(SESSION_ID)
+        waitUntil { viewModel.currentBusyStart.value != null }
+        viewModel.updateInput("what does this do")
+
+        viewModel.sendMessage(SESSION_ID)
+        assertThat(viewModel.deliveryPickerVisible.value).isTrue()
+
+        viewModel.confirmBtw(SESSION_ID)
+        waitUntil { viewModel.btwState.value?.answer == "short answer" }
+
+        assertThat(viewModel.deliveryPickerVisible.value).isFalse()
+        assertThat(apiClient.promptCalls).isEmpty()
+        val call = apiClient.generateCalls.single()
+        assertThat(call.sessionId).isEqualTo(SESSION_ID)
+        assertThat(call.prompt).contains("Do not call any tools")
+        assertThat(call.prompt).endsWith("what does this do")
+        assertThat(viewModel.inputText.value).isEmpty()
+
+        viewModel.dismissBtw()
+        assertThat(viewModel.btwState.value).isNull()
+    }
+
+    @Test
+    fun sendWhileBusy_aside_failure_clearsInputAndShowsError() = runTest(dispatcher) {
+        val apiClient = FakeOpencodeApiClient().apply { generateErrorCode = 503 }
+        val viewModel = createViewModel(
+            sessionMessageRepository = FakeSessionMessageRepository(
+                recentWindow = listOf(
+                    message("u1", timeCreated = 1_000, data = """{"text":"hi"}""", type = "user"),
+                ),
+                lastSeq = null,
+            ),
+            apiClient = apiClient.client,
+        )
+
+        viewModel.loadSession(SESSION_ID)
+        waitUntil { viewModel.currentBusyStart.value != null }
+        viewModel.updateInput("still here")
+
+        viewModel.sendMessage(SESSION_ID)
+        viewModel.confirmBtw(SESSION_ID)
+        waitUntil { viewModel.btwState.value?.error != null }
+
+        assertThat(viewModel.btwState.value?.answer).isNull()
+        assertThat(viewModel.btwState.value?.error).isEqualTo(BtwError.FAILED)
+        assertThat(viewModel.inputText.value).isEmpty()
+        assertThat(apiClient.promptCalls).isEmpty()
+    }
+
+    @Test
     fun requestAbort_withPendingPrompts_asksThenKeepsOrStopsPending() = runTest(dispatcher) {
         val apiClient = FakeOpencodeApiClient().apply {
             inboxJson =
@@ -1395,9 +1457,17 @@ class SessionDetailViewModelTest {
             val directory: String?,
         )
 
+        data class GenerateCall(
+            val sessionId: String,
+            val prompt: String,
+        )
+
         val summarizeErrors = ArrayDeque<Exception>()
         val summarizeCalls = mutableListOf<SummarizeCall>()
         val promptCalls = mutableListOf<PromptCall>()
+        val generateCalls = mutableListOf<GenerateCall>()
+        var generateText: String = "answer"
+        var generateErrorCode: Int? = null
         val readFileCalls = mutableListOf<String>()
         val inboxCalls = mutableListOf<String>()
         var inboxJson: String = "[]"
@@ -1453,6 +1523,34 @@ class SessionDetailViewModelTest {
                             }.readUtf8()
                             val body = Json.parseToJsonElement(bodyText).jsonObject
                             lastVariant = body["model"]?.jsonObject?.get("variant")?.jsonPrimitive?.contentOrNull
+                        }
+                        path.contains("/api/session/") && path.endsWith("/generate") -> {
+                            val sessionId = request.url.pathSegments.getOrNull(2).orEmpty()
+                            val bodyText = Buffer().also { buffer ->
+                                request.body?.writeTo(buffer)
+                            }.readUtf8()
+                            val body = Json.parseToJsonElement(bodyText).jsonObject
+                            generateCalls += GenerateCall(
+                                sessionId = sessionId,
+                                prompt = body["prompt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                            )
+                            val errorCode = generateErrorCode
+                            if (errorCode != null) {
+                                return@addInterceptor Response.Builder()
+                                    .request(request)
+                                    .protocol(Protocol.HTTP_1_1)
+                                    .code(errorCode)
+                                    .message("ERR")
+                                    .body("""{"error":"failed"}""".toResponseBody())
+                                    .build()
+                            }
+                            return@addInterceptor Response.Builder()
+                                .request(request)
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body("""{"data":{"text":"$generateText","tokens":{"input":0,"output":0},"cost":0}}""".toResponseBody())
+                                .build()
                         }
                         path.contains("/api/session/") && path.endsWith("/prompt") -> {
                             val sessionId = request.url.pathSegments.getOrNull(2).orEmpty()
