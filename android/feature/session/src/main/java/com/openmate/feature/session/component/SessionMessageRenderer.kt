@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
@@ -910,8 +911,12 @@ fun AssistantMessageItem(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = if (reasoningExpanded.value) "▼ Thinking" else "▶ Thinking",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                             )
                         }
                         AnimatedVisibility(visible = reasoningExpanded.value) {
@@ -928,8 +933,11 @@ fun AssistantMessageItem(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = filtered,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 15.sp,
+                                        lineHeight = 22.sp,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
                                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                                 )
                             }
