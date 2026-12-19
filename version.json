@@ -1,7 +1,7 @@
 {
   "android": {
-    "version": "0.3.35",
-    "tag": "v0.3.35",
+    "version": "0.3.36",
+    "tag": "v0.3.36",
     "releasedAt": "2026-12-19",
     "mirrors": {
       "cn": [
@@ -15,8 +15,8 @@
     }
   },
   "bridge": {
-    "version": "0.3.35",
-    "tag": "v0.3.35",
+    "version": "0.3.36",
+    "tag": "v0.3.36",
     "releasedAt": "2026-12-19",
     "mirrors": {
       "cn": [
