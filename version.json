@@ -1,8 +1,8 @@
 {
   "android": {
-    "version": "0.3.34",
-    "tag": "v0.3.34",
-    "releasedAt": "2026-12-18",
+    "version": "0.3.35",
+    "tag": "v0.3.35",
+    "releasedAt": "2026-12-19",
     "mirrors": {
       "cn": [
         "https://atomgit.com/article88/openmate/releases/download",
@@ -15,9 +15,9 @@
     }
   },
   "bridge": {
-    "version": "0.3.34",
-    "tag": "v0.3.34",
-    "releasedAt": "2026-12-18",
+    "version": "0.3.35",
+    "tag": "v0.3.35",
+    "releasedAt": "2026-12-19",
     "mirrors": {
       "cn": [
         "https://atomgit.com/article88/openmate/releases/download",
