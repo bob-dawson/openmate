@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import com.openmate.core.domain.model.SessionMessage
+import com.openmate.core.domain.model.SessionTurnStats
 import com.openmate.core.domain.model.PermissionReply
 import com.openmate.core.domain.model.PermissionRequest
 import com.openmate.core.domain.model.QuestionRequest
@@ -43,6 +44,7 @@ import kotlinx.coroutines.delay
 import com.openmate.core.domain.model.ToolCallState
 import kotlinx.serialization.json.*
 import kotlinx.serialization.json.put
+import java.util.Locale
 
 private val AgentColor = androidx.compose.ui.graphics.Color(0xFF9D7CD8)
 private val CompactionCodeBlockBackground = androidx.compose.ui.graphics.Color(0xFF2a2a3a)
@@ -183,6 +185,7 @@ fun SessionMessageRenderer(
     onRejectQuestion: (String) -> Unit = {},
     onReplyPermission: (String, PermissionReply, String?) -> Unit = { _, _, _ -> },
     runningAnchors: Map<String, Long> = emptyMap(),
+    turnStats: SessionTurnStats? = null,
     onViewFile: ((filePath: String) -> Unit)? = null,
     onViewDiff: ((sessionId: String, messageId: String, toolName: String, filePath: String?) -> Unit)? = null,
     onRevertToMessage: (String) -> Unit = {},
@@ -271,6 +274,7 @@ fun SessionMessageRenderer(
                     toolCount = toolCount,
                     finish = finish,
                     runningAnchors = runningAnchors,
+                    turnStats = if (entity.roundMark) turnStats else null,
                 )
             }
         }
@@ -538,6 +542,7 @@ private fun MessageMetadata(
     toolCount: Int = 0,
     finish: String? = null,
     runningAnchors: Map<String, Long> = emptyMap(),
+    turnStats: SessionTurnStats? = null,
 ) {
     if (timeCreated <= 0) return
     val timeText = timeCreated.toTimeString()
@@ -577,6 +582,18 @@ private fun MessageMetadata(
         finish == "stop" -> ""
         else -> ""
     }
+    val turnStatsText = if (turnStats != null) {
+        val turnDurationText = formatDurationMillis(
+            turnStats.durationMs,
+            formatHms = { h, m, s -> hmsFmt.format(h, m, s) },
+            formatMs = { m, s -> msFmt.format(m, s) },
+            formatS = { s -> sFmt.format(s) },
+        )
+        val speedText = turnStats.tokensPerSecond?.let { speed ->
+            stringResource(R.string.tokens_per_second, String.format(Locale.US, "%.1f", speed))
+        } ?: ""
+        stringResource(R.string.turn_duration, turnDurationText) + speedText
+    } else ""
 
     // Metadata is secondary: cap its scale so it stays on one line at extra-large sizes.
     CapAppFontScale(maxFontScale = 1.5f) {
@@ -600,7 +617,7 @@ private fun MessageMetadata(
         Text(
             text = timeText +
                 (if (durationText.isNotBlank()) " · $durationText" else "") +
-                toolText + finishText + modelText,
+                toolText + finishText + modelText + turnStatsText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),

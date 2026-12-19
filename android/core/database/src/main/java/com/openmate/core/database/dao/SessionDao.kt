@@ -39,7 +39,7 @@ interface SessionDao {
     @Query("UPDATE SessionEntity SET status = :status, startedAt = :startedAt WHERE id = :id")
     suspend fun updateStatusAndStartedAt(id: String, status: String?, startedAt: Long?)
 
-    @Query("UPDATE SessionEntity SET totalDuration = totalDuration + :increment WHERE id = :id")
+    @Query("UPDATE SessionEntity SET totalDuration = COALESCE(totalDuration, 0) + :increment WHERE id = :id")
     suspend fun addDuration(id: String, increment: Long)
 
     @Query("UPDATE SessionEntity SET modelProviderID = :providerID, modelID = :modelID, modelName = :modelName WHERE id = :id")

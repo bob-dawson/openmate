@@ -182,7 +182,8 @@ fun SessionDetailScreen(
     val abortPickerVisible by viewModel.abortPickerVisible.collectAsState()
     val editingPendingPrompt by viewModel.editingPendingPrompt.collectAsState()
     val runningAnchors by viewModel.runningAnchors.collectAsState()
-    val sessionTotalDuration by viewModel.sessionTotalDuration.collectAsState()
+    val turnStats by viewModel.turnStats.collectAsState()
+    val lastRoundDuration by viewModel.lastRoundDuration.collectAsState()
     val currentBusyStart by viewModel.currentBusyStart.collectAsState()
     val sessionRetryStatus by viewModel.sessionRetryStatus.collectAsState()
     val isBusy = currentBusyStart != null || sessionRetryStatus != null
@@ -784,6 +785,7 @@ fun SessionDetailScreen(
                             onRejectQuestion = { requestID -> viewModel.rejectQuestion(requestID) },
                             onReplyPermission = { requestID, reply, msg -> viewModel.replyPermission(requestID, reply, msg) },
                             runningAnchors = runningAnchors,
+                            turnStats = turnStats[entity.id],
                             onViewFile = { filePath -> viewModel.openFilePreview(filePath) },
                             onViewDiff = { sId, mId, toolName, fp ->
                                 val intent = android.content.Intent().apply {
@@ -884,7 +886,7 @@ fun SessionDetailScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             SessionDurationRow(
                                 retryStatus = sessionRetryStatus,
-                                sessionTotalDuration = sessionTotalDuration,
+                                idleDuration = lastRoundDuration,
                                 currentBusyStart = currentBusyStart,
                             )
                         }
@@ -910,7 +912,7 @@ fun SessionDetailScreen(
                         )
                         SessionDurationRow(
                             retryStatus = sessionRetryStatus,
-                            sessionTotalDuration = sessionTotalDuration,
+                            idleDuration = lastRoundDuration,
                             currentBusyStart = currentBusyStart,
                         )
                     }
@@ -1615,7 +1617,7 @@ private fun VariantChip(
 @Composable
 private fun SessionDurationRow(
     retryStatus: SessionRetryStatus?,
-    sessionTotalDuration: Long?,
+    idleDuration: Long?,
     currentBusyStart: Long?,
 ) {
     val hmsFmt = stringResource(R.string.duration_hms)
@@ -1646,7 +1648,7 @@ private fun SessionDurationRow(
             Text(
                 text = formatDurationMillis(
                     SessionBusyTimerCalculator.displayDuration(
-                        totalDuration = sessionTotalDuration,
+                        totalDuration = idleDuration,
                         currentBusyStart = busyStart,
                         now = busyStart + maxOf(0L, elapsed),
                     ) ?: 0L,
@@ -1659,10 +1661,10 @@ private fun SessionDurationRow(
                 maxLines = 1,
             )
         }
-    } else if (sessionTotalDuration != null) {
+    } else if (idleDuration != null) {
         Text(
             text = formatDurationMillis(
-                sessionTotalDuration,
+                idleDuration,
                 formatHms = { h, m, s -> hmsFmt.format(h, m, s) },
                 formatMs = { m, s -> msFmt.format(m, s) },
                 formatS = { s -> sFmt.format(s) },

@@ -17,6 +17,8 @@ import com.openmate.core.domain.model.ConnectionStatus
 import com.openmate.core.domain.model.SessionRevert
 import com.openmate.core.domain.model.SessionTokens
 import com.openmate.core.domain.model.SessionMessage
+import com.openmate.core.domain.model.SessionTurnStats
+import com.openmate.core.domain.model.SessionTurnStatsCalculator
 import com.openmate.core.domain.model.SessionRetryStatus
 import com.openmate.core.domain.model.SessionMessageSyncResult
 import com.openmate.core.domain.model.SessionStatus
@@ -53,6 +55,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -159,10 +162,20 @@ class SessionDetailViewModel @Inject constructor(
     private val _currentBusyStart = MutableStateFlow<Long?>(null)
     val currentBusyStart: StateFlow<Long?> = _currentBusyStart.asStateFlow()
 
+    private val _lastRoundDuration = MutableStateFlow<Long?>(null)
+    val lastRoundDuration: StateFlow<Long?> = _lastRoundDuration.asStateFlow()
+
+    private val _turnStats = MutableStateFlow<Map<String, SessionTurnStats>>(emptyMap())
+    val turnStats: StateFlow<Map<String, SessionTurnStats>> = _turnStats.asStateFlow()
+    private val turnStatsLock = Any()
+    private val turnStatsCache = mutableMapOf<String, SessionTurnStats?>()
+    private val turnStatsLoading = mutableSetOf<String>()
+
     private val _sessionRetryStatus = MutableStateFlow<SessionRetryStatus?>(null)
     val sessionRetryStatus: StateFlow<SessionRetryStatus?> = _sessionRetryStatus.asStateFlow()
 
     private var wasBusy = false
+    private var lastBusyEndAt = 0L
     @Volatile
     private var abortSuppressed = false
     private val _sessionStatus = MutableStateFlow("")
@@ -618,7 +631,14 @@ class SessionDetailViewModel @Inject constructor(
         )
         _messages.value = emptyList()
         _sessionTotalDuration.value = null
+        _lastRoundDuration.value = null
+        _turnStats.value = emptyMap()
+        synchronized(turnStatsLock) {
+            turnStatsCache.clear()
+            turnStatsLoading.clear()
+        }
         _currentBusyStart.value = null
+        lastBusyEndAt = 0L
         _sessionRetryStatus.value = null
         _sessionStatus.value = ""
         _isStreaming.value = false
@@ -1260,6 +1280,9 @@ class SessionDetailViewModel @Inject constructor(
     fun abort(sessionID: String, resume: Boolean = false) {
         abortSuppressed = !resume
         if (!resume) {
+            _currentBusyStart.value?.let { start ->
+                _lastRoundDuration.value = maxOf(0L, System.currentTimeMillis() - start)
+            }
             _currentBusyStart.value = null
             _runningAnchors.value = emptyMap()
             wasBusy = false
@@ -2010,36 +2033,72 @@ class SessionDetailViewModel @Inject constructor(
         _userModelMap.value = buildUserModelMap(list)
 
         val localBusy = _isStreaming.value && !abortSuppressed
+        val lastEnd = lastBusyEndAt
         if (localBusy) {
             if (_currentBusyStart.value == null) {
                 val fromWindow = SessionBusyTimerCalculator.findBusyStart(list)
                 if (fromWindow != null) {
-                    _currentBusyStart.value = fromWindow
+                    _currentBusyStart.value = maxOf(fromWindow, lastEnd)
                 } else {
                     val sid = currentSessionID
                     if (sid != null) {
                         viewModelScope.launch(Dispatchers.IO) {
                             val dbStart = sessionMessageRepository.findBusyStartTime(sid)
                             if (dbStart != null && _currentBusyStart.value == null && _isStreaming.value && !abortSuppressed) {
-                                _currentBusyStart.value = dbStart
+                                _currentBusyStart.value = maxOf(dbStart, lastEnd)
                             }
                         }
                     }
                 }
             }
         } else if (wasBusy) {
-            val start = _currentBusyStart.value ?: System.currentTimeMillis()
-            val increment = maxOf(0L, System.currentTimeMillis() - start)
-            val newTotal = (_sessionTotalDuration.value ?: 0L) + increment
-            _sessionTotalDuration.value = newTotal
-            _currentBusyStart.value = null
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    sessionRepository.addSessionDuration(currentSessionID!!, increment)
-                } catch (_: Exception) {}
+            val now = System.currentTimeMillis()
+            val start = _currentBusyStart.value
+            if (start != null) {
+                val lastCompletedAt = list.lastOrNull { msg ->
+                    if (msg.type != "assistant") return@lastOrNull false
+                    val completedAt = msg.completedAt ?: return@lastOrNull false
+                    completedAt >= start
+                }?.completedAt
+                val messageDuration = lastCompletedAt?.let { maxOf(0L, it - start) }
+                val wallDuration = maxOf(0L, now - start)
+                val increment = messageDuration ?: wallDuration
+                val newTotal = (_sessionTotalDuration.value ?: 0L) + increment
+                _sessionTotalDuration.value = newTotal
+                _lastRoundDuration.value = increment
+                _currentBusyStart.value = null
+                lastBusyEndAt = now
+                viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        sessionRepository.addSessionDuration(currentSessionID!!, increment)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+        if (!localBusy && _lastRoundDuration.value == null) {
+            val sid = currentSessionID
+            if (sid == null) {
+                _lastRoundDuration.value = SessionBusyTimerCalculator.lastRoundDuration(list)
+            } else {
+                viewModelScope.launch(Dispatchers.IO) {
+                    val stored = try {
+                        sessionMessageRepository.getLastRoundDuration(sid)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val duration = stored ?: SessionBusyTimerCalculator.lastRoundDuration(list)
+                    if (duration != null &&
+                        !_isStreaming.value &&
+                        _currentBusyStart.value == null &&
+                        _lastRoundDuration.value == null
+                    ) {
+                        _lastRoundDuration.value = duration
+                    }
+                }
             }
         }
 
+        refreshTurnStats(list)
         _sessionStatus.value = if (localBusy) SessionStatus.BUSY.name else SessionStatus.IDLE.name
         wasBusy = localBusy
         persistSessionStatus(_sessionStatus.value)
@@ -2079,6 +2138,58 @@ class SessionDetailViewModel @Inject constructor(
         }
         anchors.keys.retainAll { it in incompleteIds }
         _runningAnchors.value = anchors
+    }
+
+    private fun refreshTurnStats(list: List<SessionMessage>) {
+        if (list.isEmpty()) {
+            if (_turnStats.value.isNotEmpty()) _turnStats.value = emptyMap()
+            return
+        }
+        val finalMessages = list.filter { it.type == "assistant" && it.roundMark && it.completedAt != null }
+        val computed = HashMap<String, SessionTurnStats>()
+        val unresolved = ArrayList<SessionMessage>()
+        synchronized(turnStatsLock) {
+            for (message in finalMessages) {
+                if (turnStatsCache.containsKey(message.id)) {
+                    turnStatsCache[message.id]?.let { computed[message.id] = it }
+                    continue
+                }
+                val stats = SessionTurnStatsCalculator.statsForTurn(list, message.id)
+                if (stats != null) {
+                    turnStatsCache[message.id] = stats
+                    computed[message.id] = stats
+                } else {
+                    unresolved += message
+                }
+            }
+        }
+        if (_turnStats.value != computed) _turnStats.value = computed
+        if (unresolved.isEmpty()) return
+        val sid = currentSessionID ?: return
+        for (message in unresolved) {
+            val shouldLoad = synchronized(turnStatsLock) { turnStatsLoading.add(message.id) }
+            if (!shouldLoad) continue
+            viewModelScope.launch(Dispatchers.IO) {
+                var stats: SessionTurnStats? = null
+                try {
+                    stats = sessionMessageRepository.getTurnStats(sid, message.id)
+                } catch (_: Exception) {
+                }
+                synchronized(turnStatsLock) {
+                    turnStatsCache[message.id] = stats
+                    turnStatsLoading.remove(message.id)
+                }
+                if (currentSessionID == sid && stats != null) {
+                    _turnStats.update { current ->
+                        if (_messages.value.any { it.id == message.id }) {
+                            current + (message.id to stats)
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun refreshRetryStatus(sessionId: String) {

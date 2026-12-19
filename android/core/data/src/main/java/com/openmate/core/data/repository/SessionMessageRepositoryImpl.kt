@@ -17,6 +17,8 @@ import com.openmate.core.domain.model.SessionMessage
 import com.openmate.core.domain.model.SessionMessageSyncEvent
 import com.openmate.core.domain.model.SessionMessageSyncChange
 import com.openmate.core.domain.model.SessionMessageSyncResult
+import com.openmate.core.domain.model.SessionTurnStats
+import com.openmate.core.domain.model.SessionTurnStatsCalculator
 import com.openmate.core.domain.repository.SessionMessageRepository
 import com.openmate.core.network.SyncApiClient
 import com.openmate.core.network.dto.MessagesResponseDto
@@ -139,6 +141,77 @@ class SessionMessageRepositoryImpl @Inject constructor(
 
     override suspend fun findBusyStartTime(sessionId: String): Long? {
         return dbProvider.getActive().sessionMessageDao().findBusyStartTime(sessionId)
+    }
+
+    override suspend fun getLastRoundDuration(sessionId: String): Long? {
+        val dao = dbProvider.getActive().sessionMessageDao()
+        val assistant = dao.getLastCompletedAssistantTime(sessionId) ?: return null
+        val completedAt = assistant.completedAt ?: return null
+        val boundaryIdle = dao.getLatestIdleBefore(sessionId, assistant.timeCreated, assistant.id)
+        val input = when {
+            boundaryIdle != null -> dao.getEarliestInputBetween(
+                sessionId = sessionId,
+                afterTimeCreated = boundaryIdle.timeCreated,
+                afterId = boundaryIdle.id,
+                beforeTimeCreated = assistant.timeCreated,
+                beforeId = assistant.id,
+            )
+            dao.hasAnyIdle(sessionId) -> dao.getEarliestInputBefore(
+                sessionId,
+                assistant.timeCreated,
+                assistant.id,
+            )
+            else -> dao.getLatestInputBefore(
+                sessionId,
+                assistant.timeCreated,
+                assistant.id,
+            )
+        }
+        val start = input?.timeCreated ?: assistant.timeCreated
+        if (completedAt < start) return null
+        return (completedAt - start).takeIf { it > 0L }
+    }
+
+    override suspend fun getTurnStats(sessionId: String, finalAssistantMessageId: String): SessionTurnStats? {
+        val dao = dbProvider.getActive().sessionMessageDao()
+        val finalAssistant = dao.getById(finalAssistantMessageId) ?: return null
+        if (finalAssistant.type != "assistant") return null
+        val completedAt = finalAssistant.completedAt ?: return null
+        val boundaryIdle = dao.getLatestIdleBefore(sessionId, finalAssistant.timeCreated, finalAssistant.id)
+        val input = when {
+            boundaryIdle != null -> dao.getEarliestInputBetween(
+                sessionId = sessionId,
+                afterTimeCreated = boundaryIdle.timeCreated,
+                afterId = boundaryIdle.id,
+                beforeTimeCreated = finalAssistant.timeCreated,
+                beforeId = finalAssistant.id,
+            )
+            dao.hasAnyIdle(sessionId) -> dao.getEarliestInputBefore(
+                sessionId,
+                finalAssistant.timeCreated,
+                finalAssistant.id,
+            )
+            else -> dao.getLatestInputBefore(
+                sessionId,
+                finalAssistant.timeCreated,
+                finalAssistant.id,
+            )
+        }
+        val startTime = input?.timeCreated ?: finalAssistant.timeCreated
+        val anchorTime = input?.timeCreated ?: boundaryIdle?.timeCreated ?: Long.MIN_VALUE
+        val anchorId = input?.id ?: boundaryIdle?.id ?: ""
+        val steps = dao.getAssistantMessagesBetween(
+            sessionId = sessionId,
+            afterTimeCreated = anchorTime,
+            afterId = anchorId,
+            beforeTimeCreated = finalAssistant.timeCreated,
+            beforeId = finalAssistant.id,
+        ).map { it.toDomain() }
+        return SessionTurnStatsCalculator.statsForTurnSlice(
+            startTime = startTime,
+            completedAt = completedAt,
+            steps = steps,
+        )
     }
 
     override suspend fun needsContentRepair(sessionId: String, limit: Int): Boolean {

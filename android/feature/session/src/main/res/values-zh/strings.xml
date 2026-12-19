@@ -254,6 +254,8 @@
     <string name="tool_count"> · %1$d 工具</string>
     <string name="step_continuing"> · 继续执行</string>
     <string name="step_error"> · 出错</string>
+    <string name="turn_duration"> · 本轮 %1$s</string>
+    <string name="tokens_per_second"> · %1$s tok/s</string>
     <string name="revert_to_here">回滚至此</string>
     <string name="not_git_repo">此目录不在 Git 仓库中</string>
     <string name="no_uncommitted_changes">没有未提交的变更</string>

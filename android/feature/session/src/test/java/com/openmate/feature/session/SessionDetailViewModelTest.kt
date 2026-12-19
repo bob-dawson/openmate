@@ -25,6 +25,7 @@ import com.openmate.core.domain.model.SessionMessageSyncChange
 import com.openmate.core.domain.model.SessionMessageSyncResult
 import com.openmate.core.domain.model.SessionRetryStatus
 import com.openmate.core.domain.model.SessionStatus
+import com.openmate.core.domain.model.SessionTurnStats
 import com.openmate.core.domain.model.TodoInfo
 import com.openmate.core.domain.model.Workspace
 import com.openmate.core.domain.model.ServerProfile
@@ -367,6 +368,148 @@ class SessionDetailViewModelTest {
         )
 
         waitUntil { viewModel.messages.value.map { it.id } == listOf("m1", "m2", "m3") }
+    }
+
+    @Test
+    fun busyEnd_usesMessageTimestampsInsteadOfLateDetectionWallClock() = runTest(dispatcher) {
+        val now = System.currentTimeMillis()
+        val userTime = now - 100_000L
+        val runningAssistant = SessionMessage(
+            id = "m-running",
+            sessionId = SESSION_ID,
+            type = "assistant",
+            data = """{"content":[{"type":"text","text":"Working"}]}""",
+            timeCreated = now - 90_000L,
+            timeUpdated = now - 90_000L,
+            completedAt = null,
+            roundMark = false,
+        )
+        val completedAt = now - 40_000L
+        val completedAssistant = runningAssistant.copy(
+            data = """{"finish":"stop","content":[],"time":{"completed":$completedAt}}""",
+            timeUpdated = completedAt,
+            completedAt = completedAt,
+            roundMark = true,
+        )
+        val idle = SessionMessage(
+            id = "idle-1",
+            sessionId = SESSION_ID,
+            type = "idle",
+            data = "{}",
+            timeCreated = completedAt + 1,
+            timeUpdated = completedAt + 1,
+            completedAt = null,
+            roundMark = true,
+        )
+        val repository = FakeSessionMessageRepository(
+            recentWindow = listOf(
+                SessionMessage(
+                    id = "u1",
+                    sessionId = SESSION_ID,
+                    type = "user",
+                    data = "{}",
+                    timeCreated = userTime,
+                    timeUpdated = userTime,
+                    roundMark = true,
+                ),
+                runningAssistant,
+            ),
+            lastSeq = null,
+        )
+        val viewModel = createViewModel(sessionMessageRepository = repository)
+
+        viewModel.loadSession(SESSION_ID)
+        waitUntil { viewModel.currentBusyStart.value == userTime }
+
+        repository.emitSyncEvent(
+            SessionMessageSyncEvent(
+                sessionId = SESSION_ID,
+                result = SessionMessageSyncResult(
+                    lastSeq = 2,
+                    changes = listOf(
+                        SessionMessageSyncChange.Update(completedAssistant),
+                        SessionMessageSyncChange.Insert(idle),
+                    ),
+                ),
+            ),
+        )
+
+        waitUntil { viewModel.currentBusyStart.value == null }
+        assertThat(viewModel.lastRoundDuration.value).isEqualTo(completedAt - userTime)
+    }
+
+    @Test
+    fun loadIdleSession_withTruncatedWindow_usesFullHistoryRoundDuration() = runTest(dispatcher) {
+        val repository = FakeSessionMessageRepository(
+            recentWindow = listOf(
+                message(
+                    "m-final",
+                    timeCreated = 20_000L,
+                    data = """{"finish":"stop"}""",
+                ),
+                message("idle-1", timeCreated = 20_100L, type = "idle"),
+            ),
+            lastSeq = null,
+        ).apply {
+            lastRoundDurationResult = 1_191_000L
+            turnStatsResult = SessionTurnStats(durationMs = 1_191_000L, tokensPerSecond = 107.2)
+        }
+
+        val viewModel = createViewModel(sessionMessageRepository = repository)
+
+        viewModel.loadSession(SESSION_ID)
+        waitUntil { viewModel.lastRoundDuration.value == 1_191_000L }
+        waitUntil { viewModel.turnStats.value["m-final"] != null }
+
+        assertThat(viewModel.lastRoundDuration.value).isEqualTo(1_191_000L)
+        assertThat(viewModel.turnStats.value["m-final"]).isEqualTo(
+            SessionTurnStats(durationMs = 1_191_000L, tokensPerSecond = 107.2),
+        )
+    }
+
+    @Test
+    fun loadIdleSession_computesTurnStatsInMemory() = runTest(dispatcher) {
+        val repository = FakeSessionMessageRepository(
+            recentWindow = listOf(
+                SessionMessage(
+                    id = "user-1",
+                    sessionId = SESSION_ID,
+                    type = "user",
+                    data = "{}",
+                    timeCreated = 1_000L,
+                    timeUpdated = 1_000L,
+                    roundMark = true,
+                ),
+                SessionMessage(
+                    id = "final",
+                    sessionId = SESSION_ID,
+                    type = "assistant",
+                    data = """{"finish":"stop","time":{"created":2000,"firstToken":2100,"streamed":2400},"tokens":{"output":200,"reasoning":30}}""",
+                    timeCreated = 2_000L,
+                    timeUpdated = 3_000L,
+                    completedAt = 3_000L,
+                    roundMark = true,
+                ),
+                SessionMessage(
+                    id = "idle-1",
+                    sessionId = SESSION_ID,
+                    type = "idle",
+                    data = "{}",
+                    timeCreated = 3_100L,
+                    timeUpdated = 3_100L,
+                    roundMark = true,
+                ),
+            ),
+            lastSeq = null,
+        )
+        val viewModel = createViewModel(sessionMessageRepository = repository)
+
+        viewModel.loadSession(SESSION_ID)
+        waitUntil { viewModel.turnStats.value["final"] != null }
+
+        assertThat(viewModel.turnStats.value["final"]).isEqualTo(
+            SessionTurnStats(durationMs = 2_000L, tokensPerSecond = 230_000.0 / 300.0),
+        )
     }
 
     @Test
@@ -1321,6 +1464,8 @@ class SessionDetailViewModelTest {
         private var syncedMessages = recentWindow
 
         var observeMessagesCalls = 0
+        var lastRoundDurationResult: Long? = null
+        var turnStatsResult: SessionTurnStats? = null
         val getRecentWindowCalls = mutableListOf<Pair<String, Int>>()
         val getOlderPageCalls = mutableListOf<OlderPageCall>()
         val incrementalSyncCalls = mutableListOf<String>()
@@ -1383,6 +1528,11 @@ class SessionDetailViewModelTest {
         ): SessionMessage? = olderUserMessage
 
         override suspend fun findBusyStartTime(sessionId: String): Long? = null
+        override suspend fun getLastRoundDuration(sessionId: String): Long? = lastRoundDurationResult
+        override suspend fun getTurnStats(
+            sessionId: String,
+            finalAssistantMessageId: String,
+        ): SessionTurnStats? = turnStatsResult
 
         override suspend fun initSync(sessionId: String, limit: Int): SessionMessageSyncResult = initSyncResult
 

@@ -160,6 +160,94 @@ interface SessionMessageDao {
     """)
     suspend fun findBusyStartTime(sessionId: String): Long?
 
+    @Query("""
+        SELECT id, timeCreated, completedAt FROM session_message
+        WHERE sessionId = :sessionId
+          AND type = 'assistant'
+          AND completedAt IS NOT NULL
+        ORDER BY timeCreated DESC, id DESC
+        LIMIT 1
+    """)
+    suspend fun getLastCompletedAssistantTime(sessionId: String): LastAssistantTime?
+
+    @Query("""
+        SELECT id, timeCreated FROM session_message
+        WHERE sessionId = :sessionId
+          AND type = 'idle'
+          AND (timeCreated < :beforeTimeCreated OR (timeCreated = :beforeTimeCreated AND id < :beforeId))
+        ORDER BY timeCreated DESC, id DESC
+        LIMIT 1
+    """)
+    suspend fun getLatestIdleBefore(
+        sessionId: String,
+        beforeTimeCreated: Long,
+        beforeId: String,
+    ): MessagePosition?
+
+    @Query("""
+        SELECT id, timeCreated FROM session_message
+        WHERE sessionId = :sessionId
+          AND type IN ('user', 'synthetic')
+          AND (timeCreated > :afterTimeCreated OR (timeCreated = :afterTimeCreated AND id > :afterId))
+          AND (timeCreated < :beforeTimeCreated OR (timeCreated = :beforeTimeCreated AND id < :beforeId))
+        ORDER BY timeCreated ASC, id ASC
+        LIMIT 1
+    """)
+    suspend fun getEarliestInputBetween(
+        sessionId: String,
+        afterTimeCreated: Long,
+        afterId: String,
+        beforeTimeCreated: Long,
+        beforeId: String,
+    ): MessagePosition?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM session_message WHERE sessionId = :sessionId AND type = 'idle')")
+    suspend fun hasAnyIdle(sessionId: String): Boolean
+
+    @Query("""
+        SELECT id, timeCreated FROM session_message
+        WHERE sessionId = :sessionId
+          AND type IN ('user', 'synthetic')
+          AND (timeCreated < :beforeTimeCreated OR (timeCreated = :beforeTimeCreated AND id < :beforeId))
+        ORDER BY timeCreated ASC, id ASC
+        LIMIT 1
+    """)
+    suspend fun getEarliestInputBefore(
+        sessionId: String,
+        beforeTimeCreated: Long,
+        beforeId: String,
+    ): MessagePosition?
+
+    @Query("""
+        SELECT id, timeCreated FROM session_message
+        WHERE sessionId = :sessionId
+          AND type IN ('user', 'synthetic')
+          AND (timeCreated < :beforeTimeCreated OR (timeCreated = :beforeTimeCreated AND id < :beforeId))
+        ORDER BY timeCreated DESC, id DESC
+        LIMIT 1
+    """)
+    suspend fun getLatestInputBefore(
+        sessionId: String,
+        beforeTimeCreated: Long,
+        beforeId: String,
+    ): MessagePosition?
+
+    @Query("""
+        SELECT * FROM session_message
+        WHERE sessionId = :sessionId
+          AND type = 'assistant'
+          AND (timeCreated > :afterTimeCreated OR (timeCreated = :afterTimeCreated AND id > :afterId))
+          AND (timeCreated < :beforeTimeCreated OR (timeCreated = :beforeTimeCreated AND id <= :beforeId))
+        ORDER BY timeCreated ASC, id ASC
+    """)
+    suspend fun getAssistantMessagesBetween(
+        sessionId: String,
+        afterTimeCreated: Long,
+        afterId: String,
+        beforeTimeCreated: Long,
+        beforeId: String,
+    ): List<SessionMessageEntity>
+
     @Query("SELECT * FROM session_message WHERE sessionId = :sessionId AND type = 'compaction' AND completedAt IS NULL ORDER BY timeCreated DESC LIMIT 1")
     suspend fun getLatestIncompleteCompaction(sessionId: String): SessionMessageEntity?
 

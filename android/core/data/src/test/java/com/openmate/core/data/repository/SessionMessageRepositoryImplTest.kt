@@ -5,6 +5,7 @@ import com.openmate.core.data.mockOpencodeApiClient
 import com.openmate.core.data.sync.SyncLogStore
 import com.openmate.core.database.ActiveDatabaseProvider
 import com.openmate.core.database.DatabaseFactory
+import com.openmate.core.database.entity.SessionMessageEntity
 import com.openmate.core.database.entity.SyncStateEntity
 import com.openmate.core.network.OpencodeApiClient
 import com.openmate.core.network.SyncApiClient
@@ -424,6 +425,94 @@ class SessionMessageRepositoryImplTest {
         val rendered = logStore.entries.value.map { it.renderedText }
         assertThat(rendered.any { it.contains("增量同步失败") }).isTrue()
     }
+
+    @Test
+    fun getLastRoundDuration_longTurnUsesFullHistoryTurnInput() = runTest {
+        val dao = dbProvider.getActive().sessionMessageDao()
+        val messages = buildList {
+            add(entity("prev-user", "user", 100_000L))
+            add(entity("prev-assistant", "assistant", 100_100L, completedAt = 200_000L))
+            add(entity("prev-idle", "idle", 200_100L))
+            add(entity("cur-user", "user", 1_000_000L))
+            for (i in 1..35) {
+                val start = 1_000_000L + i * 1_000L
+                add(entity("step-$i", "assistant", start, completedAt = start + 500L))
+            }
+            add(entity("final-assistant", "assistant", 2_190_000L, completedAt = 2_191_000L))
+            add(entity("final-idle", "idle", 2_192_000L))
+        }
+        dao.upsertAll(messages)
+
+        val duration = repository.getLastRoundDuration(SESSION_ID)
+
+        assertThat(duration).isEqualTo(1_191_000L)
+    }
+
+    @Test
+    fun getTurnStats_computesDurationAndSpeedFromTurnAssistantSteps() = runTest {
+        val dao = dbProvider.getActive().sessionMessageDao()
+        dao.upsertAll(
+            listOf(
+                entity("user", "user", 1_000L),
+                entity(
+                    "step-1",
+                    "assistant",
+                    1_100L,
+                    completedAt = 1_500L,
+                    data = """{"time":{"created":1100,"firstToken":1200,"streamed":1400},"tokens":{"output":100,"reasoning":20}}""",
+                ),
+                entity(
+                    "final",
+                    "assistant",
+                    2_000L,
+                    completedAt = 3_000L,
+                    data = """{"time":{"created":2000,"firstToken":2100,"streamed":2400},"tokens":{"output":200,"reasoning":30}}""",
+                ),
+                entity("idle", "idle", 3_100L),
+            ),
+        )
+
+        val stats = repository.getTurnStats(SESSION_ID, "final")
+
+        assertThat(stats?.durationMs).isEqualTo(2_000L)
+        assertThat(stats?.tokensPerSecond).isWithin(1e-9).of(700.0)
+    }
+
+    @Test
+    fun getLastRoundDuration_wakeTurnAfterIdleStartsFromSyntheticNotice() = runTest {
+        val dao = dbProvider.getActive().sessionMessageDao()
+        dao.upsertAll(
+            listOf(
+                entity("user", "user", 1_000L),
+                entity("assistant-1", "assistant", 1_100L, completedAt = 2_000L),
+                entity("idle-1", "idle", 2_100L),
+                entity("synthetic", "synthetic", 10_000L),
+                entity("assistant-2", "assistant", 10_100L, completedAt = 12_000L),
+                entity("idle-2", "idle", 12_100L),
+            ),
+        )
+
+        val duration = repository.getLastRoundDuration(SESSION_ID)
+
+        assertThat(duration).isEqualTo(2_000L)
+    }
+
+    private fun entity(
+        id: String,
+        type: String,
+        timeCreated: Long,
+        completedAt: Long? = null,
+        data: String = "{}",
+    ) = SessionMessageEntity(
+        id = id,
+        sessionId = SESSION_ID,
+        type = type,
+        data = data,
+        timeCreated = timeCreated,
+        timeUpdated = timeCreated,
+        completedAt = completedAt,
+        roundMark = true,
+    )
 
     private companion object {
         const val PROFILE_ID = "profile-1"
