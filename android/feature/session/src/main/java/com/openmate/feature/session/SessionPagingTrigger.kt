@@ -1,11 +1,5 @@
 package com.openmate.feature.session
 
-data class PagingAnchor(
-    val id: String,
-    val offset: Int,
-    val messageCount: Int,
-)
-
 object SessionPagingTrigger {
     data class State(
         val lastTriggeredFirstMessageId: String?,
@@ -20,6 +14,7 @@ object SessionPagingTrigger {
         hasOlderMessages: Boolean,
         isLoadingOlder: Boolean,
         shouldFollow: Boolean,
+        isNavigating: Boolean = false,
     ): Boolean {
         val distanceToTop = when (firstVisibleItemIndex) {
             0 -> firstVisibleItemScrollOffset
@@ -29,6 +24,7 @@ object SessionPagingTrigger {
         return hasOlderMessages &&
             !isLoadingOlder &&
             !shouldFollow &&
+            !isNavigating &&
             distanceToTop <= prefetchDistancePx &&
             firstMessageId != null &&
             state.lastTriggeredFirstMessageId != firstMessageId

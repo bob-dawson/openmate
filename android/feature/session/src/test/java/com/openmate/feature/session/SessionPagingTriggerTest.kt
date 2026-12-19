@@ -116,6 +116,25 @@ class SessionPagingTriggerTest {
     }
 
     @Test
+    fun shouldLoadOlder_returnsFalseWhileNavigatingToUserMessage() {
+        val state = SessionPagingTrigger.State(lastTriggeredFirstMessageId = null)
+
+        val shouldLoad = SessionPagingTrigger.shouldLoadOlder(
+            state = state,
+            firstVisibleItemIndex = 0,
+            firstVisibleItemScrollOffset = 0,
+            prefetchDistancePx = prefetch,
+            firstMessageId = "m3",
+            hasOlderMessages = true,
+            isLoadingOlder = false,
+            shouldFollow = false,
+            isNavigating = true,
+        )
+
+        assertThat(shouldLoad).isEqualTo(false)
+    }
+
+    @Test
     fun shouldLoadOlder_returnsFalseWhileAutoFollowingBottom() {
         val state = SessionPagingTrigger.State(lastTriggeredFirstMessageId = null)
 

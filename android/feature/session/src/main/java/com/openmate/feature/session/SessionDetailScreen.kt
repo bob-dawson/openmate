@@ -37,7 +37,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -139,9 +138,16 @@ import com.openmate.core.common.formatDurationMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
 
 internal const val PAGE_PREFETCH_SCREENS = 3
+
+private data class ScrollStabilizerSnapshot(
+    val key: Any?,
+    val size: Int,
+    val scrollOffset: Int,
+)
 
 internal fun shouldScrollToBottomOnInitialLoad(
     messageCount: Int,
@@ -227,10 +233,37 @@ fun SessionDetailScreen(
         initialFirstVisibleItemIndex = savedIndex.intValue,
         initialFirstVisibleItemScrollOffset = savedOffset.intValue,
     )
+    val remeasurementHolder = remember { RemeasurementHolder() }
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }
             .filter { it }
             .collect { MarkdownFocusTracker.clearFocused() }
+    }
+    LaunchedEffect(listState, sessionID) {
+        var lastFirstVisibleKey: Any? = null
+        var lastFirstVisibleSize = 0
+        snapshotFlow {
+            val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+            ScrollStabilizerSnapshot(
+                key = first?.key,
+                size = first?.size ?: 0,
+                scrollOffset = listState.firstVisibleItemScrollOffset,
+            )
+        }.distinctUntilChanged().collect { snapshot ->
+            val adjusted = SessionScrollStabilizer.adjustScrollOffset(
+                lastFirstVisibleKey = lastFirstVisibleKey,
+                lastFirstVisibleSize = lastFirstVisibleSize,
+                firstVisibleKey = snapshot.key,
+                firstVisibleSize = snapshot.size,
+                scrollOffset = snapshot.scrollOffset,
+            )
+            if (adjusted != null) {
+                listState.requestScrollToItem(listState.firstVisibleItemIndex, adjusted)
+                remeasurementHolder.remeasurement?.forceRemeasure()
+            }
+            lastFirstVisibleKey = snapshot.key
+            lastFirstVisibleSize = snapshot.size
+        }
     }
     DisposableEffect(Unit) {
         onDispose { MarkdownFocusTracker.clearFocused() }
@@ -275,7 +308,7 @@ fun SessionDetailScreen(
     }
     var prevImeBottom by remember { mutableIntStateOf(0) }
     var pagingTriggerState by remember(sessionID) { mutableStateOf(SessionPagingTrigger.State(lastTriggeredFirstMessageId = null)) }
-    var pendingRestoreAnchor by remember(sessionID) { mutableStateOf<PagingAnchor?>(null) }
+    var userNavigateInProgress by remember(sessionID) { mutableStateOf(false) }
     val compactActionEnabled = sessionStatus == SessionStatus.IDLE.name
     val compactActionLabel = if (sessionStatus == SessionStatus.COMPACTING.name) {
         stringResource(R.string.compacting)
@@ -369,6 +402,23 @@ fun SessionDetailScreen(
         )
     }
 
+    suspend fun navigateToMessage(target: Int) {
+        if (target < 0) return
+        userNavigateInProgress = true
+        autoFollowTracker.onNavigateToMessage()
+        try {
+            val isTargetVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == target }
+            if (isTargetVisible) {
+                listState.animateScrollToItem(target)
+            } else {
+                listState.scrollToItem(target)
+            }
+        } finally {
+            autoFollowTracker.onNavigateComplete()
+            userNavigateInProgress = false
+        }
+    }
+
     LaunchedEffect(autoFollowTracker.scrollVersion) {
         if (autoFollowTracker.consumeShouldScrollToBottom()) {
             scrollToBottom()
@@ -376,13 +426,6 @@ fun SessionDetailScreen(
     }
 
     val firstMessageId = messages.firstOrNull()?.id
-
-    LaunchedEffect(isLoadingOlder) {
-        val anchor = pendingRestoreAnchor ?: return@LaunchedEffect
-        if (!isLoadingOlder && messages.size <= anchor.messageCount) {
-            pendingRestoreAnchor = null
-        }
-    }
 
     val showScrollToBottom by remember {
         derivedStateOf { !autoFollowTracker.shouldFollow && listState.canScrollForward }
@@ -623,25 +666,21 @@ fun SessionDetailScreen(
         }
 
         // 补加载更早的用户轮次后，跳到目标用户消息。
-        LaunchedEffect(pendingUserJumpTarget, displayMessages, isLoadingOlder) {
+        LaunchedEffect(pendingUserJumpTarget, isLoadingOlder) {
             val targetId = pendingUserJumpTarget ?: return@LaunchedEffect
             if (isLoadingOlder) return@LaunchedEffect
-            val firstVisible = listState.firstVisibleItemIndex
-            var target = displayMessages
-                .subList(0, minOf(firstVisible, displayMessages.size))
-                .indexOfLast { it.type == "user" }
-            // prepend 之后下标会整体后移，用目标 id 校验，避免跳到错误位置
-            if (target < 0 || displayMessages.getOrNull(target)?.id != targetId) {
-                target = displayMessages.indexOfFirst { it.id == targetId }
-            }
+            val target = displayMessages.indexOfFirst { it.id == targetId }
             if (target >= 0) {
                 focusManager.clearFocus(force = true)
                 MarkdownFocusTracker.clearFocused()
-                autoFollowTracker.onNavigateToMessage()
-                listState.animateScrollToItem(target)
-                autoFollowTracker.onNavigateComplete()
+                try {
+                    navigateToMessage(target)
+                } finally {
+                    viewModel.clearPendingUserJumpTarget()
+                }
+            } else {
+                viewModel.clearPendingUserJumpTarget()
             }
-            viewModel.clearPendingUserJumpTarget()
         }
 
         val prefetchDistancePx = (
@@ -654,10 +693,10 @@ fun SessionDetailScreen(
             firstMessageId,
             hasOlderMessages,
             isLoadingOlder,
-            pendingRestoreAnchor,
             prefetchDistancePx,
+            userNavigateInProgress,
         ) {
-            if (pendingRestoreAnchor != null) return@LaunchedEffect
+            if (userNavigateInProgress) return@LaunchedEffect
             if (
                 SessionPagingTrigger.shouldLoadOlder(
                     state = pagingTriggerState,
@@ -668,31 +707,11 @@ fun SessionDetailScreen(
                     hasOlderMessages = hasOlderMessages,
                     isLoadingOlder = isLoadingOlder,
                     shouldFollow = autoFollowTracker.shouldFollow,
+                    isNavigating = userNavigateInProgress,
                 )
             ) {
-                val anchorId = displayMessages.getOrNull(listState.firstVisibleItemIndex)?.id
-                    ?: firstMessageId
-                    ?: return@LaunchedEffect
-                pendingRestoreAnchor = PagingAnchor(
-                    id = anchorId,
-                    offset = listState.firstVisibleItemScrollOffset,
-                    messageCount = messages.size,
-                )
                 pagingTriggerState = SessionPagingTrigger.onTriggered(pagingTriggerState, firstMessageId)
                 viewModel.loadOlderMessages()
-            }
-        }
-
-        val pagingAnchor = pendingRestoreAnchor
-        if (pagingAnchor != null && messages.size > pagingAnchor.messageCount) {
-            val anchorIndex = displayMessages.indexOfFirst { it.id == pagingAnchor.id }
-            when {
-                anchorIndex < 0 -> SideEffect { pendingRestoreAnchor = null }
-                listState.isScrollInProgress -> SideEffect { pendingRestoreAnchor = null }
-                else -> SideEffect {
-                    listState.requestScrollToItem(anchorIndex, pagingAnchor.offset)
-                    pendingRestoreAnchor = null
-                }
             }
         }
 
@@ -764,7 +783,8 @@ fun SessionDetailScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .then(remeasurementHolder),
                 ) {
                     items(displayMessages, key = { it.id }) { entity ->
                         val userModelName = if (entity.type == "user") userModelMap[entity.id] else null
@@ -964,16 +984,18 @@ fun SessionDetailScreen(
                 ) {
                     IconButton(
                         onClick = {
+                            if (userNavigateInProgress) return@IconButton
                             focusManager.clearFocus(force = true)
                             MarkdownFocusTracker.clearFocused()
                             if (previousUserMessageIndex >= 0) {
                                 val target = previousUserMessageIndex
-                                coroutineScope.launch { listState.animateScrollToItem(target) }
+                                coroutineScope.launch { navigateToMessage(target) }
                             } else if (hasOlderUserMessage) {
                                 viewModel.loadPreviousUserTurn()
                             }
                         },
-                        enabled = !isLoadingOlder && (previousUserMessageIndex >= 0 || hasOlderUserMessage),
+                        enabled = !isLoadingOlder && !userNavigateInProgress &&
+                            (previousUserMessageIndex >= 0 || hasOlderUserMessage),
                         modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
@@ -984,13 +1006,15 @@ fun SessionDetailScreen(
                     }
                     IconButton(
                         onClick = {
+                            if (userNavigateInProgress) return@IconButton
+                            val target = nextUserMessageIndex
                             focusManager.clearFocus(force = true)
                             MarkdownFocusTracker.clearFocused()
-                            if (nextUserMessageIndex >= 0) {
-                                coroutineScope.launch { listState.animateScrollToItem(nextUserMessageIndex) }
+                            if (target >= 0) {
+                                coroutineScope.launch { navigateToMessage(target) }
                             }
                         },
-                        enabled = nextUserMessageIndex >= 0,
+                        enabled = !userNavigateInProgress && nextUserMessageIndex >= 0,
                         modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
@@ -1326,11 +1350,7 @@ fun SessionDetailScreen(
                 onNavigateToMessage = { index ->
                     MarkdownFocusTracker.clearFocused()
                     showSearch = false
-                    autoFollowTracker.onNavigateToMessage()
-                    coroutineScope.launch {
-                        listState.animateScrollToItem(index)
-                        autoFollowTracker.onNavigateComplete()
-                    }
+                    coroutineScope.launch { navigateToMessage(index) }
                 },
                 onClose = { showSearch = false },
                 onRevertToMessage = { messageID ->
