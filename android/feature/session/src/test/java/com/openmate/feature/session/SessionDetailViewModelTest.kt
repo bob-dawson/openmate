@@ -468,6 +468,95 @@ class SessionDetailViewModelTest {
     }
 
     @Test
+    fun syncNewCompletedTurn_refreshesLastRoundDurationFromStaleLocalWindow() = runTest(dispatcher) {
+        val repository = FakeSessionMessageRepository(
+            recentWindow = listOf(
+                SessionMessage(
+                    id = "user-old",
+                    sessionId = SESSION_ID,
+                    type = "user",
+                    data = "{}",
+                    timeCreated = 10_000L,
+                    timeUpdated = 10_000L,
+                    roundMark = true,
+                ),
+                SessionMessage(
+                    id = "assistant-old",
+                    sessionId = SESSION_ID,
+                    type = "assistant",
+                    data = """{"finish":"stop"}""",
+                    timeCreated = 10_100L,
+                    timeUpdated = 113_000L,
+                    completedAt = 113_000L,
+                    roundMark = true,
+                ),
+                SessionMessage(
+                    id = "idle-old",
+                    sessionId = SESSION_ID,
+                    type = "idle",
+                    data = "{}",
+                    timeCreated = 113_100L,
+                    timeUpdated = 113_100L,
+                    roundMark = true,
+                ),
+            ),
+            lastSeq = null,
+        )
+        val viewModel = createViewModel(sessionMessageRepository = repository)
+
+        viewModel.loadSession(SESSION_ID)
+        waitUntil { viewModel.lastRoundDuration.value == 103_000L }
+
+        repository.emitSyncEvent(
+            SessionMessageSyncEvent(
+                sessionId = SESSION_ID,
+                result = SessionMessageSyncResult(
+                    lastSeq = 4,
+                    changes = listOf(
+                        SessionMessageSyncChange.Insert(
+                            SessionMessage(
+                                id = "synthetic-wake",
+                                sessionId = SESSION_ID,
+                                type = "synthetic",
+                                data = "{}",
+                                timeCreated = 200_000L,
+                                timeUpdated = 200_000L,
+                                roundMark = true,
+                            ),
+                        ),
+                        SessionMessageSyncChange.Insert(
+                            SessionMessage(
+                                id = "assistant-new",
+                                sessionId = SESSION_ID,
+                                type = "assistant",
+                                data = """{"finish":"stop"}""",
+                                timeCreated = 200_100L,
+                                timeUpdated = 376_900L,
+                                completedAt = 376_900L,
+                                roundMark = true,
+                            ),
+                        ),
+                        SessionMessageSyncChange.Insert(
+                            SessionMessage(
+                                id = "idle-new",
+                                sessionId = SESSION_ID,
+                                type = "idle",
+                                data = "{}",
+                                timeCreated = 377_000L,
+                                timeUpdated = 377_000L,
+                                roundMark = true,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        waitUntil { viewModel.lastRoundDuration.value == 176_900L }
+        assertThat(viewModel.lastRoundDuration.value).isEqualTo(176_900L)
+    }
+
+    @Test
     fun loadIdleSession_computesTurnStatsInMemory() = runTest(dispatcher) {
         val repository = FakeSessionMessageRepository(
             recentWindow = listOf(

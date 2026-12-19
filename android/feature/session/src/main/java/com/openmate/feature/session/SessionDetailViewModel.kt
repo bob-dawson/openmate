@@ -164,6 +164,9 @@ class SessionDetailViewModel @Inject constructor(
 
     private val _lastRoundDuration = MutableStateFlow<Long?>(null)
     val lastRoundDuration: StateFlow<Long?> = _lastRoundDuration.asStateFlow()
+    private val lastRoundDurationLock = Any()
+    private var lastRoundDurationKey: String? = null
+    private var lastRoundDurationRequestKey: String? = null
 
     private val _turnStats = MutableStateFlow<Map<String, SessionTurnStats>>(emptyMap())
     val turnStats: StateFlow<Map<String, SessionTurnStats>> = _turnStats.asStateFlow()
@@ -632,6 +635,10 @@ class SessionDetailViewModel @Inject constructor(
         _messages.value = emptyList()
         _sessionTotalDuration.value = null
         _lastRoundDuration.value = null
+        synchronized(lastRoundDurationLock) {
+            lastRoundDurationKey = null
+            lastRoundDurationRequestKey = null
+        }
         _turnStats.value = emptyMap()
         synchronized(turnStatsLock) {
             turnStatsCache.clear()
@@ -1281,7 +1288,11 @@ class SessionDetailViewModel @Inject constructor(
         abortSuppressed = !resume
         if (!resume) {
             _currentBusyStart.value?.let { start ->
-                _lastRoundDuration.value = maxOf(0L, System.currentTimeMillis() - start)
+                synchronized(lastRoundDurationLock) {
+                    _lastRoundDuration.value = maxOf(0L, System.currentTimeMillis() - start)
+                    lastRoundDurationKey = lastCompletedAssistantKey(_messages.value)
+                    lastRoundDurationRequestKey = null
+                }
             }
             _currentBusyStart.value = null
             _runningAnchors.value = emptyMap()
@@ -2065,7 +2076,11 @@ class SessionDetailViewModel @Inject constructor(
                 val increment = messageDuration ?: wallDuration
                 val newTotal = (_sessionTotalDuration.value ?: 0L) + increment
                 _sessionTotalDuration.value = newTotal
-                _lastRoundDuration.value = increment
+                synchronized(lastRoundDurationLock) {
+                    _lastRoundDuration.value = increment
+                    lastRoundDurationKey = lastCompletedAssistantKey(list)
+                    lastRoundDurationRequestKey = null
+                }
                 _currentBusyStart.value = null
                 lastBusyEndAt = now
                 viewModelScope.launch(Dispatchers.IO) {
@@ -2075,24 +2090,52 @@ class SessionDetailViewModel @Inject constructor(
                 }
             }
         }
-        if (!localBusy && _lastRoundDuration.value == null) {
-            val sid = currentSessionID
-            if (sid == null) {
-                _lastRoundDuration.value = SessionBusyTimerCalculator.lastRoundDuration(list)
-            } else {
-                viewModelScope.launch(Dispatchers.IO) {
-                    val stored = try {
-                        sessionMessageRepository.getLastRoundDuration(sid)
-                    } catch (_: Exception) {
-                        null
+        if (!localBusy) {
+            val lastCompletedKey = lastCompletedAssistantKey(list)
+            if (lastCompletedKey != null) {
+                val sid = currentSessionID
+                if (sid == null) {
+                    synchronized(lastRoundDurationLock) {
+                        _lastRoundDuration.value = SessionBusyTimerCalculator.lastRoundDuration(list)
+                        lastRoundDurationKey = lastCompletedKey
+                        lastRoundDurationRequestKey = null
                     }
-                    val duration = stored ?: SessionBusyTimerCalculator.lastRoundDuration(list)
-                    if (duration != null &&
-                        !_isStreaming.value &&
-                        _currentBusyStart.value == null &&
-                        _lastRoundDuration.value == null
-                    ) {
-                        _lastRoundDuration.value = duration
+                } else {
+                    val shouldLoad = synchronized(lastRoundDurationLock) {
+                        val alreadyApplied = lastRoundDurationKey == lastCompletedKey &&
+                            _lastRoundDuration.value != null
+                        if (alreadyApplied) {
+                            false
+                        } else if (lastRoundDurationRequestKey == lastCompletedKey) {
+                            false
+                        } else {
+                            lastRoundDurationRequestKey = lastCompletedKey
+                            true
+                        }
+                    }
+                    if (shouldLoad) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val stored = try {
+                                sessionMessageRepository.getLastRoundDuration(sid)
+                            } catch (_: Exception) {
+                                null
+                            }
+                            val duration = stored ?: SessionBusyTimerCalculator.lastRoundDuration(list)
+                            synchronized(lastRoundDurationLock) {
+                                if (currentSessionID == sid &&
+                                    lastRoundDurationRequestKey == lastCompletedKey
+                                ) {
+                                    lastRoundDurationRequestKey = null
+                                    if (duration != null &&
+                                        !_isStreaming.value &&
+                                        _currentBusyStart.value == null
+                                    ) {
+                                        _lastRoundDuration.value = duration
+                                        lastRoundDurationKey = lastCompletedKey
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2138,6 +2181,11 @@ class SessionDetailViewModel @Inject constructor(
         }
         anchors.keys.retainAll { it in incompleteIds }
         _runningAnchors.value = anchors
+    }
+
+    private fun lastCompletedAssistantKey(list: List<SessionMessage>): String? {
+        val assistant = list.lastOrNull { it.type == "assistant" && it.completedAt != null } ?: return null
+        return "${assistant.id}:${assistant.completedAt}"
     }
 
     private fun refreshTurnStats(list: List<SessionMessage>) {
