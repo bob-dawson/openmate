@@ -263,6 +263,7 @@ fn truncate_event_part_updated(data: &Value) -> Value {
 }
 
 const TEXT_KEEP: usize = 1500;
+const BODY_TEXT_KEEP: usize = 32 * 1024;
 
 fn truncate_user(data: &Value) -> Value {
     let mut result = data.clone();
@@ -272,7 +273,7 @@ fn truncate_user(data: &Value) -> Value {
     };
 
     if let Some(text) = obj.get("text").and_then(|t| t.as_str()) {
-        let truncated = truncate_ends_chars(text, TEXT_KEEP);
+        let truncated = truncate_ends_chars(text, BODY_TEXT_KEEP);
         obj.insert(String::from("text"), Value::String(truncated));
     }
 
@@ -310,7 +311,7 @@ fn truncate_assistant(data: &Value) -> Value {
             match item_type {
                 "text" => {
                     if let Some(text) = item.get("text").and_then(|t| t.as_str()) {
-                        let truncated = truncate_ends_chars(text, TEXT_KEEP);
+                        let truncated = truncate_ends_chars(text, BODY_TEXT_KEEP);
                         if let Some(io) = item.as_object_mut() {
                             io.insert(String::from("text"), Value::String(truncated));
                         }
@@ -814,12 +815,20 @@ mod tests {
 
     #[test]
     fn test_truncate_user_long_text() {
-        let long_text: String = (0..5000).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
+        let long_text: String = (0..70_000).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
         let data = json!({"text": long_text, "files": [], "agents": []});
         let result = truncate_user(&data);
         let text = result["text"].as_str().unwrap();
         assert!(text.contains("...[truncated]..."));
-        assert!(text.chars().count() < 5000);
+        assert_eq!(text.chars().count(), BODY_TEXT_KEEP * 2 + "...[truncated]...".chars().count());
+    }
+
+    #[test]
+    fn test_truncate_user_body_under_64k_not_truncated() {
+        let text: String = (0..5000).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
+        let data = json!({"text": text, "files": [], "agents": []});
+        let result = truncate_user(&data);
+        assert_eq!(result["text"].as_str().unwrap(), text);
     }
 
     #[test]
@@ -852,13 +861,14 @@ mod tests {
 
     #[test]
     fn test_truncate_assistant_long_text() {
-        let long_text: String = (0..5000).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
+        let long_text: String = (0..70_000).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
         let data = json!({
             "content": [{"type": "text", "text": long_text}]
         });
         let result = truncate_assistant(&data);
         let text = result["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("...[truncated]..."));
+        assert_eq!(text.chars().count(), BODY_TEXT_KEEP * 2 + "...[truncated]...".chars().count());
     }
 
     #[test]

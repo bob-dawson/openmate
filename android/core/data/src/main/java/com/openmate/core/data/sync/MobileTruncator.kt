@@ -7,7 +7,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 object MobileTruncator {
-    private const val TEXT_KEEP = 1500
+    private const val REASONING_TEXT_KEEP = 1500
+    private const val BODY_TEXT_KEEP = 32 * 1024
 
     fun truncate(type: String, data: JsonObject): JsonObject {
         return when (type) {
@@ -19,7 +20,7 @@ object MobileTruncator {
 
     private fun truncateUser(data: JsonObject): JsonObject {
         val text = data["text"]?.let { (it as? JsonPrimitive)?.content }
-        val truncatedText = text?.let { truncateEndsChars(it, TEXT_KEEP) }
+        val truncatedText = text?.let { truncateEndsChars(it, BODY_TEXT_KEEP) }
         return buildJsonObject {
             for ((key, value) in data) {
                 if (key == "text" && truncatedText != null) {
@@ -41,7 +42,8 @@ object MobileTruncator {
             when (partType) {
                 "text", "reasoning" -> {
                     val text = obj["text"]?.let { (it as? JsonPrimitive)?.content } ?: return@map obj
-                    val truncated = truncateEndsChars(text, TEXT_KEEP)
+                    val keep = if (partType == "reasoning") REASONING_TEXT_KEEP else BODY_TEXT_KEEP
+                    val truncated = truncateEndsChars(text, keep)
                     buildJsonObject {
                         for ((key, value) in obj) {
                             if (key == "text") {
