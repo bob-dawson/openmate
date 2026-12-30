@@ -517,14 +517,23 @@ class SessionMessageRepositoryImpl @Inject constructor(
         return syncApiClient.full(sessionId, messageId).data
     }
 
-    override suspend fun fetchDiffFiles(sessionId: String, messageId: String, toolName: String, targetFilePath: String?): List<DiffFile> {
-        logStore.log(SyncLogLevel.Info, SyncLogCategory.Connection, "fetchDiffFiles IN sessionId=$sessionId messageId=$messageId toolName=$toolName targetFilePath=$targetFilePath")
+    override suspend fun fetchDiffFiles(sessionId: String, messageId: String, toolName: String, targetFilePath: String?): List<DiffFile> =
+        fetchDiffFiles(sessionId, messageId, toolName, targetFilePath, null)
+
+    override suspend fun fetchDiffFiles(
+        sessionId: String,
+        messageId: String,
+        toolName: String,
+        targetFilePath: String?,
+        toolCallId: String?,
+    ): List<DiffFile> {
+        logStore.log(SyncLogLevel.Info, SyncLogCategory.Connection, "fetchDiffFiles IN sessionId=$sessionId messageId=$messageId toolName=$toolName targetFilePath=$targetFilePath toolCallId=$toolCallId")
         val response = syncApiClient.full(sessionId, messageId)
         val data = response.data
         logStore.log(SyncLogLevel.Info, SyncLogCategory.Connection, "fetchDiffFiles RESP id=${response.id} type=${response.type} dataKeys=${data.keys.joinToString(",")}")
-        val files = extractDiffFiles(data, toolName, targetFilePath)
+        val files = extractDiffFiles(data, toolName, targetFilePath, toolCallId)
         if (files.isEmpty()) {
-            logStore.log(SyncLogLevel.Info, SyncLogCategory.Connection, "fetchDiffFiles: no diff found (tool=$toolName)")
+            logStore.log(SyncLogLevel.Info, SyncLogCategory.Connection, "fetchDiffFiles: no diff found (tool=$toolName, callId=$toolCallId)")
         }
         return files
     }

@@ -25,6 +25,13 @@ interface SessionMessageRepository {
     suspend fun fetchFullMessage(sessionId: String, messageId: String)
     suspend fun fetchMessageData(sessionId: String, messageId: String): kotlinx.serialization.json.JsonObject
     suspend fun fetchDiffFiles(sessionId: String, messageId: String, toolName: String, targetFilePath: String?): List<DiffFile>
+    suspend fun fetchDiffFiles(
+        sessionId: String,
+        messageId: String,
+        toolName: String,
+        targetFilePath: String?,
+        toolCallId: String?,
+    ): List<DiffFile> = fetchDiffFiles(sessionId, messageId, toolName, targetFilePath)
     suspend fun getLastSeq(sessionId: String): Long?
     suspend fun rollbackSeq(sessionId: String, count: Long)
     suspend fun deleteMessage(sessionId: String, messageId: String)

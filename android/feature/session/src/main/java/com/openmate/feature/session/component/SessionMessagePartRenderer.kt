@@ -656,7 +656,7 @@ internal fun BlockToolLine(
     item: DisplayItem.ToolItem,
     summary: ToolSummary,
     onViewFile: ((filePath: String) -> Unit)? = null,
-    onViewDiff: ((sessionId: String, messageId: String, toolName: String, filePath: String?) -> Unit)? = null,
+    onViewDiff: ((sessionId: String, messageId: String, toolName: String, filePath: String?, toolCallId: String?) -> Unit)? = null,
 ) {
     val isDiffTool = item.toolName == "edit" || item.toolName == "patch"
     val expanded = rememberSaveable(key = "tool:${item.callID ?: item.args ?: item.toolName}") { mutableStateOf(false) }
@@ -697,7 +697,7 @@ internal fun BlockToolLine(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (canDiff || canViewFile) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontFamily = FontFamily.Monospace,
-                        modifier = if (canDiff) Modifier.clickable { onViewDiff!!.invoke(item.sessionId, item.messageId, item.toolName, summary.filePath) }
+                        modifier = if (canDiff) Modifier.clickable { onViewDiff!!.invoke(item.sessionId, item.messageId, item.toolName, summary.filePath, item.callID) }
                             else if (canViewFile) Modifier.clickable { onViewFile!!.invoke(summary.filePath) }
                             else Modifier,
                     )
@@ -781,7 +781,7 @@ internal fun BlockToolLine(
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium),
                                 color = if (onViewFile != null || canDiff) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 softWrap = true,
-                                modifier = if (canDiff) Modifier.clickable { onViewDiff!!.invoke(item.sessionId, item.messageId, item.toolName, filePath) }
+                                modifier = if (canDiff) Modifier.clickable { onViewDiff!!.invoke(item.sessionId, item.messageId, item.toolName, filePath, item.callID) }
                                     else if (onViewFile != null) Modifier.clickable { onViewFile.invoke(filePath) }
                                     else Modifier,
                             )
@@ -899,7 +899,7 @@ internal fun BlockToolLine(
                                 color = if (onViewFile != null || canDiff) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = if (canDiff) Modifier.clickable { onViewDiff!!.invoke(item.sessionId, item.messageId, item.toolName, file) }
+                                modifier = if (canDiff) Modifier.clickable { onViewDiff!!.invoke(item.sessionId, item.messageId, item.toolName, file, item.callID) }
                                     else if (onViewFile != null) Modifier.clickable { onViewFile.invoke(file) }
                                     else Modifier,
                             )

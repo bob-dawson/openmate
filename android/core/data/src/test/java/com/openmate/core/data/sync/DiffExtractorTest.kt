@@ -96,6 +96,106 @@ class DiffExtractorTest {
     }
 
     @Test
+    fun batchEdit_multipleFiles_secondFileIsFound() {
+        val batch = message(
+            """
+            {
+              "content": [
+                {
+                  "type": "tool",
+                  "callID": "call_1",
+                  "name": "edit",
+                  "state": {
+                    "input": {"path": "a.kt", "oldString": "a", "newString": "b"},
+                    "metadata": {"files": [{"file": "a.kt", "patch": "--- a.kt\n+++ a.kt\n@@ -1 +1 @@\n-a\n+b\n"}]}
+                  }
+                },
+                {
+                  "type": "tool",
+                  "callID": "call_2",
+                  "name": "edit",
+                  "state": {
+                    "input": {"path": "b.kt", "oldString": "c", "newString": "d"},
+                    "metadata": {"files": [{"file": "b.kt", "patch": "--- b.kt\n+++ b.kt\n@@ -1 +1 @@\n-c\n+d\n"}]}
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val files = extractDiffFiles(batch, "edit", "b.kt")
+
+        assertThat(files).hasSize(1)
+        assertThat(files[0].filePath).isEqualTo("b.kt")
+    }
+
+    @Test
+    fun batchEdit_sameFile_usesToolCallId() {
+        val batch = message(
+            """
+            {
+              "content": [
+                {
+                  "type": "tool",
+                  "callID": "call_1",
+                  "name": "edit",
+                  "state": {
+                    "input": {"path": "x.kt", "oldString": "a", "newString": "b"},
+                    "metadata": {"files": [{"file": "x.kt", "patch": "--- x.kt\n+++ x.kt\n@@ -1 +1 @@\n-a\n+b\n"}]}
+                  }
+                },
+                {
+                  "type": "tool",
+                  "callID": "call_2",
+                  "name": "edit",
+                  "state": {
+                    "input": {"path": "x.kt", "oldString": "b", "newString": "c"},
+                    "metadata": {"files": [{"file": "x.kt", "patch": "--- x.kt\n+++ x.kt\n@@ -1 +1 @@\n-b\n+c\n"}]}
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val files = extractDiffFiles(batch, "edit", "x.kt", "call_2")
+
+        assertThat(files).hasSize(1)
+        assertThat(files[0].filePath).isEqualTo("x.kt")
+        assertThat(files[0].hunks.flatMap { it.lines }.map { it.content }).contains("c")
+    }
+
+    @Test
+    fun batchEdit_withoutCallId_findsFirstMatchingFilePath() {
+        val batch = message(
+            """
+            {
+              "content": [
+                {
+                  "type": "tool",
+                  "callID": "call_1",
+                  "name": "edit",
+                  "state": {"input": {"path": "a.kt", "oldString": "a", "newString": "b"}}
+                },
+                {
+                  "type": "tool",
+                  "callID": "call_2",
+                  "name": "edit",
+                  "state": {"input": {"path": "b.kt", "oldString": "c", "newString": "d"}}
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val files = extractDiffFiles(batch, "edit", "b.kt")
+
+        assertThat(files).hasSize(1)
+        assertThat(files[0].filePath).isEqualTo("b.kt")
+    }
+
+    @Test
     fun unknownTool_returnsEmpty() {
         val msg = message(
             """{"content":[{"type":"tool","name":"shell","state":{"input":{"command":"ls"},"metadata":{}}}]}"""

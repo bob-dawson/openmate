@@ -19,6 +19,7 @@ internal fun extractDiffFiles(
     data: JsonObject,
     toolName: String,
     targetFilePath: String?,
+    toolCallId: String? = null,
 ): List<DiffFile> {
     val contentArray = data["content"]?.jsonArray ?: return emptyList()
 
@@ -26,6 +27,10 @@ internal fun extractDiffFiles(
         val part = item.jsonObject
         if (part["type"]?.jsonPrimitive?.contentOrNull != "tool") continue
         val state = part["state"]?.jsonObject ?: continue
+        val partCallId = part["callID"]?.jsonPrimitive?.contentOrNull
+            ?: state["callID"]?.jsonPrimitive?.contentOrNull
+            ?: part["id"]?.jsonPrimitive?.contentOrNull
+        if (!toolCallId.isNullOrBlank() && partCallId != toolCallId) continue
         val tool = state["tool"]?.jsonPrimitive?.contentOrNull
             ?: part["name"]?.jsonPrimitive?.contentOrNull
             ?: continue
@@ -68,14 +73,13 @@ internal fun extractDiffFiles(
             val filePath = input.str("path")
                 ?: input.str("filePath")
                 ?: input.str("file_path")
-                ?: return emptyList()
+                ?: continue
             val oldString = input.str("oldString") ?: input.str("old_string") ?: ""
             val newString = input.str("newString") ?: input.str("new_string") ?: ""
-            val diffFile = DiffBuilder.fromEditFallback(filePath, oldString, newString) ?: return emptyList()
-            return filterByPath(listOf(diffFile), targetFilePath)
+            val diffFile = DiffBuilder.fromEditFallback(filePath, oldString, newString) ?: continue
+            val filtered = filterByPath(listOf(diffFile), targetFilePath)
+            if (filtered.isNotEmpty()) return filtered
         }
-
-        return emptyList()
     }
     return emptyList()
 }

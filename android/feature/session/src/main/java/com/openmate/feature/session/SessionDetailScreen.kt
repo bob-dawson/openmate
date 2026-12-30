@@ -807,13 +807,14 @@ fun SessionDetailScreen(
                             runningAnchors = runningAnchors,
                             turnStats = turnStats[entity.id],
                             onViewFile = { filePath -> viewModel.openFilePreview(filePath) },
-                            onViewDiff = { sId, mId, toolName, fp ->
+                            onViewDiff = { sId, mId, toolName, fp, callId ->
                                 val intent = android.content.Intent().apply {
                                     setClassName(context, "com.openmate.app.diff.DiffViewerActivity")
                                     putExtra("session_id", sId)
                                     putExtra("message_id", mId)
                                     putExtra("tool_name", toolName)
                                     if (fp != null) putExtra("file_path", fp)
+                                    if (callId != null) putExtra("tool_call_id", callId)
                                     putExtra("directory", viewModel.getWorkingDirectory())
                                 }
                                 context.startActivity(intent)

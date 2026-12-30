@@ -59,6 +59,7 @@ fun DiffViewerScreen(
     messageId: String,
     toolName: String,
     targetFilePath: String?,
+    toolCallId: String?,
     directory: String,
     onBack: () -> Unit,
 ) {
@@ -66,7 +67,7 @@ fun DiffViewerScreen(
     val uiState by viewModel.state
 
     LaunchedEffect(Unit) {
-        viewModel.loadDiff(sessionId, messageId, toolName, targetFilePath, directory)
+        viewModel.loadDiff(sessionId, messageId, toolName, targetFilePath, toolCallId, directory)
     }
 
     val menuExpanded = remember { mutableStateOf(false) }
@@ -320,7 +321,14 @@ class DiffViewerViewModel @Inject constructor(
     val state = mutableStateOf(DiffViewState())
     private var currentDirectory: String = ""
 
-    fun loadDiff(sessionId: String, messageId: String, toolName: String, targetFilePath: String?, directory: String) {
+    fun loadDiff(
+        sessionId: String,
+        messageId: String,
+        toolName: String,
+        targetFilePath: String?,
+        toolCallId: String?,
+        directory: String,
+    ) {
         currentDirectory = directory
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -345,7 +353,7 @@ class DiffViewerViewModel @Inject constructor(
                         state.value = DiffViewState(loading = false, files = files)
                     }
                 } else {
-                    val files = sessionMessageRepository.fetchDiffFiles(sessionId, messageId, toolName, targetFilePath)
+                    val files = sessionMessageRepository.fetchDiffFiles(sessionId, messageId, toolName, targetFilePath, toolCallId)
                     if (files.isEmpty()) {
                         state.value = DiffViewState(loading = false, isEmpty = true)
                     } else {

@@ -187,7 +187,7 @@ fun SessionMessageRenderer(
     runningAnchors: Map<String, Long> = emptyMap(),
     turnStats: SessionTurnStats? = null,
     onViewFile: ((filePath: String) -> Unit)? = null,
-    onViewDiff: ((sessionId: String, messageId: String, toolName: String, filePath: String?) -> Unit)? = null,
+    onViewDiff: ((sessionId: String, messageId: String, toolName: String, filePath: String?, toolCallId: String?) -> Unit)? = null,
     onRevertToMessage: (String) -> Unit = {},
     onImageClick: ((messageId: String, index: Int) -> Unit)? = null,
     subtaskSessionIds: Map<String, String> = emptyMap(),
@@ -748,7 +748,7 @@ fun AssistantMessageItem(
     onRejectQuestion: (String) -> Unit = {},
     onReplyPermission: (String, PermissionReply, String?) -> Unit = { _, _, _ -> },
     onViewFile: ((filePath: String) -> Unit)? = null,
-    onViewDiff: ((sessionId: String, messageId: String, toolName: String, filePath: String?) -> Unit)? = null,
+    onViewDiff: ((sessionId: String, messageId: String, toolName: String, filePath: String?, toolCallId: String?) -> Unit)? = null,
     subtaskSessionIds: Map<String, String> = emptyMap(),
     onResolveSubtask: (String, String) -> Unit = { _, _ -> },
 ) {
